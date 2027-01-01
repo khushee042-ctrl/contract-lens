@@ -35,10 +35,10 @@ export function createPdfViewer({ canvas, pageLabel, quoteBanner, prevBtn, nextB
   nextBtn.addEventListener("click", () => renderPage(currentPage + 1));
 
   return {
-    async loadUrl(url, initialPage = 1) {
+    async loadUrl(url, initialPage = 1, httpHeaders = {}) {
       quoteBanner.style.display = "none";
       quoteBanner.textContent = "";
-      pdfDoc = await pdfjsLib.getDocument(url).promise;
+      pdfDoc = await pdfjsLib.getDocument({ url, httpHeaders }).promise;
       await renderPage(initialPage);
     },
     async jumpToPage(pageNum, quote = "") {

@@ -58,3 +58,24 @@ alter table public.cl_risks enable row level security;
 alter table public.cl_obligations enable row level security;
 alter table public.cl_reminders enable row level security;
 -- No policies on purpose: only the service_role key (server-side) can access.
+-- Auth + per-user isolation (also in supabase/auth-migration.sql for existing projects)
+alter table public.cl_contracts add column if not exists user_id text not null default 'demo';
+create index if not exists cl_contracts_user_idx on public.cl_contracts(user_id);
+create table if not exists public.cl_users (
+  id text primary key, email text not null unique,
+  password_hash text not null, created_at text not null default ''
+);
+create table if not exists public.cl_sessions (
+  id text primary key,
+  user_id text not null references public.cl_users(id) on delete cascade,
+  token_hash text not null unique, expires_at text not null,
+  created_at text not null default ''
+);
+create index if not exists cl_sessions_token_idx on public.cl_sessions(token_hash);
+create index if not exists cl_sessions_user_idx on public.cl_sessions(user_id);
+alter table public.cl_users enable row level security;
+alter table public.cl_sessions enable row level security;
+grant usage on schema public to service_role;
+grant all privileges on all tables in schema public to service_role;
+grant all privileges on all sequences in schema public to service_role;
+notify pgrst, 'reload schema';

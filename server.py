@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
-from core import storage
+from core import auth, storage
 from core.ai_pipeline import ContractAIClient, FLASH_MODEL, GROQ_MODEL, HF_RERANK_MODEL, PRO_MODEL
 from core.comparator import compare_contracts_semantic
 from core.dates_and_scores import (
@@ -61,7 +61,7 @@ def get_ai_client() -> ContractAIClient:
     )
 
 
-def process_contract_file(source_path: Path, original_filename: str, allow_heuristic: bool = True) -> dict[str, Any]:
+def process_contract_file(source_path: Path, original_filename: str, allow_heuristic: bool = True, owner_id: str = 'demo') -> dict[str, Any]:
     """Ingest PDF/DOCX, run parallel AI pipeline against company playbook, compute scores/dates, and save."""
     ai = get_ai_client()
     playbook = storage.get_playbook()
@@ -120,6 +120,7 @@ def process_contract_file(source_path: Path, original_filename: str, allow_heuri
         "status": "Expiring Soon" if notice_deadline else "In Review",
         "model_trace": analysis["model_trace"],
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "user_id": owner_id,
     }
 
     storage.save_contract_bundle(
@@ -129,7 +130,7 @@ def process_contract_file(source_path: Path, original_filename: str, allow_heuri
         obligations=obligations,
         reminders=reminders,
     )
-    return storage.get_contract_detail(contract_id) or contract_row
+    return storage.get_contract_detail(contract_id, owner_id=owner_id) or contract_row
 
 
 class ContractLensHandler(BaseHTTPRequestHandler):
@@ -139,6 +140,33 @@ class ContractLensHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:
         return  # Keep terminal output clean
+
+    def _actor(self) -> tuple[str | None, dict[str, Any] | None, bool]:
+        """(owner_id, user, bad_token). Guest: X-ContractLens-Guest uuid header."""
+        header = self.headers.get("Authorization", "")
+        if header.startswith("Bearer "):
+            user = auth.user_for_token(header[7:].strip())
+            if user:
+                return user["id"], user, False
+            return None, None, True
+        guest = (self.headers.get("X-ContractLens-Guest", "") or "").strip()
+        if re.fullmatch(r"[A-Za-z0-9-]{8,64}", guest):
+            return f"guest:{guest}", None, False
+        return None, None, False
+
+    def _owner(self) -> str:
+        owner, _user, _bad = self._actor()
+        return owner or "__demo_only__"
+
+    def _require_actor(self) -> str | None:
+        owner, _user, bad = self._actor()
+        if bad:
+            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Session expired. Sign in again."})
+            return None
+        if not owner:
+            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in or continue as guest first."})
+            return None
+        return owner
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -152,12 +180,21 @@ class ContractLensHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, storage.get_playbook())
             return
 
+        if path == "/api/auth/me":
+            _owner, user, bad = self._actor()
+            if bad:
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Session expired. Sign in again."})
+                return
+            self._send_json(HTTPStatus.OK, {"user": user, "guest": user is None})
+            return
+
         if path == "/api/contracts":
+            owner = self._owner()
             self._send_json(
                 HTTPStatus.OK,
                 {
-                    "contracts": storage.list_contracts(),
-                    "portfolio": storage.get_portfolio_snapshot(),
+                    "contracts": storage.list_contracts(owner_id=owner),
+                    "portfolio": storage.get_portfolio_snapshot(owner_id=owner),
                 },
             )
             return
@@ -176,11 +213,11 @@ class ContractLensHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/reminders":
-            self._send_json(HTTPStatus.OK, {"reminders": storage.list_due_reminders()})
+            self._send_json(HTTPStatus.OK, {"reminders": storage.list_due_reminders(owner_id=self._owner())})
             return
 
         if path == "/api/export.ics":
-            ics_text = export_deadlines_to_ics()
+            ics_text = export_deadlines_to_ics(owner_id=self._owner())
             data = ics_text.encode("utf-8")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/calendar; charset=utf-8")
@@ -192,7 +229,7 @@ class ContractLensHandler(BaseHTTPRequestHandler):
 
         m_pdf = re.fullmatch(r"/api/contracts/([^/]+)/pdf", path)
         if m_pdf:
-            detail = storage.get_contract_detail(m_pdf.group(1))
+            detail = storage.get_contract_detail(m_pdf.group(1), owner_id=self._owner())
             if not detail or not Path(detail["file_path"]).exists():
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Contract PDF not found"})
                 return
@@ -201,7 +238,7 @@ class ContractLensHandler(BaseHTTPRequestHandler):
 
         m_detail = re.fullmatch(r"/api/contracts/([^/]+)", path)
         if m_detail:
-            detail = storage.get_contract_detail(m_detail.group(1))
+            detail = storage.get_contract_detail(m_detail.group(1), owner_id=self._owner())
             if not detail:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Contract not found"})
                 return
@@ -219,7 +256,33 @@ class ContractLensHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         try:
+            if path in ("/api/auth/signup", "/api/auth/login"):
+                body = self._read_json_body()
+                try:
+                    if path.endswith("signup"):
+                        guest = (body.get("guest_id") or self.headers.get("X-ContractLens-Guest", "")).strip()
+                        result = auth.signup(body.get("email", ""), body.get("password", ""),
+                                             guest_id=guest or None)
+                        self._send_json(HTTPStatus.CREATED, result)
+                    else:
+                        result = auth.login(body.get("email", ""), body.get("password", ""),
+                                            client_ip=self.client_address[0] if self.client_address else "")
+                        self._send_json(HTTPStatus.OK, result)
+                except auth.AuthError as exc:
+                    self._send_json(HTTPStatus(exc.status), {"error": str(exc)})
+                return
+
+            if path == "/api/auth/logout":
+                header = self.headers.get("Authorization", "")
+                if header.startswith("Bearer "):
+                    auth.logout(header[7:].strip())
+                self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+
             if path == "/api/contracts/upload":
+                owner = self._require_actor()
+                if not owner:
+                    return
                 filename, file_bytes = self._read_multipart_file()
                 if not filename:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "No file uploaded."})
@@ -228,7 +291,7 @@ class ContractLensHandler(BaseHTTPRequestHandler):
                 temp_path = UPLOADS_DIR / f"tmp_{uuid.uuid4().hex[:8]}_{Path(filename).name}"
                 temp_path.write_bytes(file_bytes)
                 try:
-                    detail = process_contract_file(temp_path, Path(filename).name)
+                    detail = process_contract_file(temp_path, Path(filename).name, owner_id=owner)
                 finally:
                     if temp_path.exists():
                         temp_path.unlink()
@@ -236,6 +299,8 @@ class ContractLensHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/samples/load":
+                if not self._require_actor():
+                    return
                 body = self._read_json_body()
                 filename = body.get("filename", "")
                 samples = ensure_sample_contracts(SAMPLES_DIR)
@@ -244,13 +309,14 @@ class ContractLensHandler(BaseHTTPRequestHandler):
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Sample file not found."})
                     return
                 existing = next(
-                    (c for c in storage.list_contracts() if c.get("filename") == target.name),
+                    (c for c in storage.list_contracts(owner_id="__demo_only__")
+                     if c.get("filename") == target.name),
                     None,
                 )
                 if existing:
-                    self._send_json(HTTPStatus.OK, storage.get_contract_detail(existing["id"]) or existing)
+                    self._send_json(HTTPStatus.OK, storage.get_contract_detail(existing["id"], owner_id="__demo_only__") or existing)
                     return
-                detail = process_contract_file(target, target.name)
+                detail = process_contract_file(target, target.name, owner_id="demo")
                 self._send_json(HTTPStatus.CREATED, detail)
                 return
 
@@ -264,8 +330,12 @@ class ContractLensHandler(BaseHTTPRequestHandler):
                 ai = get_ai_client()
                 q_vecs = ai.embed_texts([question]) if ai.has_gemini else []
                 q_emb = q_vecs[0] if q_vecs else None
-                candidates = storage.hybrid_search_chunks(question, q_emb, contract_id=contract_id, top_k=12)
-                snapshot = storage.get_portfolio_snapshot()
+                owner = self._owner()
+                if contract_id and not storage.get_contract_detail(contract_id, owner_id=owner):
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Contract not found"})
+                    return
+                candidates = storage.hybrid_search_chunks(question, q_emb, contract_id=contract_id, top_k=12, owner_id=owner)
+                snapshot = storage.get_portfolio_snapshot(owner_id=owner)
                 if ai.has_gemini:
                     reply = ai.route_and_answer_chat(question, snapshot, candidates, scoped_contract_id=contract_id)
                 else:
@@ -280,20 +350,21 @@ class ContractLensHandler(BaseHTTPRequestHandler):
                 if not id_a or not id_b or id_a == id_b:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Select two different contracts to compare."})
                     return
-                ca = storage.get_contract_detail(id_a)
-                cb = storage.get_contract_detail(id_b)
+                owner = self._owner()
+                ca = storage.get_contract_detail(id_a, owner_id=owner)
+                cb = storage.get_contract_detail(id_b, owner_id=owner)
                 if not ca or not cb:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "One or both contracts not found."})
                     return
-                chunks_a = storage.get_contract_chunks_with_embeddings(id_a)
-                chunks_b = storage.get_contract_chunks_with_embeddings(id_b)
+                chunks_a = storage.get_contract_chunks_with_embeddings(id_a, owner_id=owner)
+                chunks_b = storage.get_contract_chunks_with_embeddings(id_b, owner_id=owner)
                 result = compare_contracts_semantic(ca, chunks_a, cb, chunks_b, get_ai_client())
                 self._send_json(HTTPStatus.OK, result)
                 return
 
             m_redline = re.fullmatch(r"/api/risks/([^/]+)/redline-email", path)
             if m_redline:
-                risk = storage.get_risk_by_id(m_redline.group(1))
+                risk = storage.get_risk_by_id(m_redline.group(1), owner_id=self._owner())
                 if not risk:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Risk item not found."})
                     return
@@ -316,7 +387,10 @@ class ContractLensHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/reminders/run-check":
-                res = run_reminder_check()
+                owner = self._require_actor()
+                if not owner:
+                    return
+                res = run_reminder_check(owner_id=owner)
                 self._send_json(HTTPStatus.OK, res)
                 return
 
@@ -329,6 +403,11 @@ class ContractLensHandler(BaseHTTPRequestHandler):
     def do_PUT(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/api/playbook":
+            _owner, user, bad = self._actor()
+            if bad or not user:
+                self._send_json(HTTPStatus.UNAUTHORIZED,
+                                {"error": "Sign in to change the shared playbook."})
+                return
             body = self._read_json_body()
             saved = storage.save_playbook(body)
             self._send_json(HTTPStatus.OK, saved)
@@ -344,7 +423,17 @@ class ContractLensHandler(BaseHTTPRequestHandler):
             if status not in ("In Review", "Negotiating", "Active", "Expiring Soon", "Archived"):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid contract status"})
                 return
-            updated = storage.update_contract_status(m_ctr.group(1), status)
+            owner = self._require_actor()
+            if not owner:
+                return
+            detail = storage.get_contract_detail(m_ctr.group(1), owner_id=owner)
+            if not detail:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Contract not found"})
+                return
+            if detail.get("is_demo"):
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Demo contracts are read-only."})
+                return
+            updated = storage.update_contract_status(m_ctr.group(1), status, owner_id=owner)
             if not updated:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Contract not found"})
                 return
@@ -360,9 +449,13 @@ class ContractLensHandler(BaseHTTPRequestHandler):
         if status not in ("pending", "completed", "overdue"):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid status"})
             return
-        updated = storage.update_obligation_status(m_ob.group(1), status)
+        owner = self._require_actor()
+        if not owner:
+            return
+        updated = storage.update_obligation_status(m_ob.group(1), status, owner_id=owner)
         if not updated:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Obligation not found"})
+            self._send_json(HTTPStatus.FORBIDDEN,
+                            {"error": "Obligation not found or demo contracts are read-only."})
             return
         self._send_json(HTTPStatus.OK, updated)
 
@@ -373,11 +466,17 @@ class ContractLensHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown DELETE endpoint"})
             return
         cid = m_del.group(1)
-        detail = storage.get_contract_detail(cid)
+        owner = self._require_actor()
+        if not owner:
+            return
+        detail = storage.get_contract_detail(cid, owner_id=owner)
         if not detail:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Contract not found"})
             return
-        storage.delete_contract(cid)
+        if detail.get("is_demo"):
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Demo contracts are read-only."})
+            return
+        storage.delete_contract(cid, owner_id=owner)
         pdf_path = Path(detail["file_path"])
         if pdf_path.exists() and UPLOADS_DIR in pdf_path.parents:
             pdf_path.unlink(missing_ok=True)
@@ -492,19 +591,19 @@ def _get_lan_ip() -> str:
 
 def seed_demo_portfolio_if_empty() -> None:
     """Ensure the workspace opens with 3 live contracts ready to inspect immediately."""
-    if storage.list_contracts():
+    if storage.list_contracts(owner_id="__demo_only__"):
         return
     samples = ensure_sample_contracts(SAMPLES_DIR)
     for p in sorted(samples, key=lambda x: x.name)[:3]:
         try:
-            process_contract_file(p, p.name, allow_heuristic=True)
+            process_contract_file(p, p.name, allow_heuristic=True, owner_id='demo')
         except Exception as exc:
             print(f"[seed fallback] {p.name}: {exc}")
             try:
                 # Fall back to local policy engine only if live API is rate-limited during startup seeding
                 orig = RUNTIME_KEYS["gemini_api_key"]
                 RUNTIME_KEYS["gemini_api_key"] = ""
-                process_contract_file(p, p.name, allow_heuristic=True)
+                process_contract_file(p, p.name, allow_heuristic=True, owner_id='demo')
                 RUNTIME_KEYS["gemini_api_key"] = orig
             except Exception:
                 pass

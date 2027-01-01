@@ -22,6 +22,16 @@ const pdfViewer = createPdfViewer({
   nextBtn: document.getElementById("pdfNextBtn"),
 });
 
+document.querySelector('a[href="/api/export.ics"]')?.addEventListener("click", async (e) => {
+  e.preventDefault();
+  const res = await fetch("/api/export.ics", { headers: authHeaders() });
+  const blob = await res.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "contractlens-deadlines.ics";
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
 document.getElementById("pdfZoomInBtn").addEventListener("click", () => pdfViewer.setZoom(0.2));
 document.getElementById("pdfZoomOutBtn").addEventListener("click", () => pdfViewer.setZoom(-0.2));
 
@@ -29,7 +39,30 @@ document.getElementById("pdfZoomOutBtn").addEventListener("click", () => pdfView
 const savedOrg = localStorage.getItem("cl_workspace");
 const savedEmail = localStorage.getItem("cl_user_email");
 if (savedOrg) document.getElementById("workspaceNameBadge").textContent = savedOrg;
-if (savedEmail) document.getElementById("accountLink").textContent = savedEmail.split("@")[0];
+function guestId() {
+  let id = localStorage.getItem("cl_guest_id");
+  if (!id) { id = crypto.randomUUID(); localStorage.setItem("cl_guest_id", id); }
+  return id;
+}
+function authHeaders() {
+  const h = { "X-ContractLens-Guest": guestId() };
+  const token = localStorage.getItem("cl_token");
+  if (token) h["Authorization"] = "Bearer " + token;
+  return h;
+}
+const accountLink = document.getElementById("accountLink");
+if (localStorage.getItem("cl_token") && savedEmail) {
+  accountLink.textContent = savedEmail.split("@")[0] + " · Sign out";
+  accountLink.addEventListener("click", async (e) => {
+    e.preventDefault();
+    await fetch("/api/auth/logout", { method: "POST", headers: authHeaders() }).catch(() => {});
+    localStorage.removeItem("cl_token");
+    localStorage.removeItem("cl_user_email");
+    window.location.href = "/login";
+  });
+} else {
+  accountLink.textContent = "Guest · Sign in";
+}
 
 function showToast(msg) {
   const el = document.getElementById("toast");
@@ -53,6 +86,7 @@ function scoreColor(score) {
 }
 
 async function api(url, opts = {}) {
+  opts = { ...opts, headers: { ...authHeaders(), ...(opts.headers || {}) } };
   const res = await fetch(url, opts);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
@@ -307,7 +341,7 @@ function renderContractsView() {
             <span class="badge ${c.high_risk_count > 0 ? "badge-high" : "badge-low"}">${c.high_risk_count} High Risk</span>
             <span class="badge badge-info">${c.open_obligations} Duties</span>
           </div>
-          <button class="btn-sm del-btn" data-del="${escapeHtml(c.id)}" type="button">Delete</button>
+          ${c.is_demo ? '<span class="badge badge-info">Demo</span>' : `<button class="btn-sm del-btn" data-del="${escapeHtml(c.id)}" type="button">Delete</button>`}
         </div>
       </div>`
     )
@@ -349,7 +383,7 @@ async function openContract(contractId, jumpPage = 1, quote = "", targetSubtab =
     requestAnimationFrame(() => vault3d.resize());
   }
 
-  await pdfViewer.loadUrl(`/api/contracts/${contractId}/pdf`, jumpPage);
+  await pdfViewer.loadUrl(`/api/contracts/${contractId}/pdf`, jumpPage, authHeaders());
   if (jumpPage > 1 || quote) {
     vault3d.highlightPage(jumpPage, detail);
     await pdfViewer.jumpToPage(jumpPage, quote);
@@ -521,11 +555,11 @@ function renderReviewRightPane() {
 
   document.querySelectorAll("#sub-duties .ob-toggle").forEach((cb) => {
     cb.addEventListener("change", async () => {
-      await api(`/api/obligations/${cb.dataset.ob}`, {
+      try { await api(`/api/obligations/${cb.dataset.ob}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: cb.checked ? "completed" : "pending" }),
-      });
+      }); } catch (err) { showToast(err.message); }
       await refreshAll();
     });
   });
@@ -533,12 +567,14 @@ function renderReviewRightPane() {
 
 document.getElementById("activeStatusSelect").addEventListener("change", async (e) => {
   if (!state.activeContract) return;
-  await api(`/api/contracts/${state.activeContract.id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status: e.target.value }),
-  });
-  showToast(`Status updated to ${e.target.value}`);
+  try {
+    await api(`/api/contracts/${state.activeContract.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: e.target.value }),
+    });
+    showToast(`Status updated to ${e.target.value}`);
+  } catch (err) { showToast(err.message); }
   await refreshAll();
 });
 
@@ -635,11 +671,11 @@ function renderObligationsSection() {
 
   document.querySelectorAll(".ob-btn").forEach((b) => {
     b.addEventListener("click", async () => {
-      await api(`/api/obligations/${b.dataset.ob}`, {
+      try { await api(`/api/obligations/${b.dataset.ob}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: b.dataset.next }),
-      });
+      }); } catch (err) { showToast(err.message); }
       await refreshAll();
     });
   });

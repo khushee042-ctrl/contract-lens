@@ -66,7 +66,19 @@ def init_db(db_path: Path | str | None = None) -> None:
                 executive_summary TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'In Review',
                 model_trace_json TEXT NOT NULL DEFAULT '{}',
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                user_id TEXT NOT NULL DEFAULT 'demo'
+            );
+
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS sessions (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                token_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS playbook (
@@ -129,8 +141,26 @@ def init_db(db_path: Path | str | None = None) -> None:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(contracts)").fetchall()}
         if "status" not in cols:
             conn.execute("ALTER TABLE contracts ADD COLUMN status TEXT NOT NULL DEFAULT 'In Review'")
+        if "user_id" not in cols:
+            conn.execute("ALTER TABLE contracts ADD COLUMN user_id TEXT NOT NULL DEFAULT 'demo'")
+        conn.execute("CREATE INDEX IF NOT EXISTS contracts_user_idx ON contracts(user_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS sessions_token_idx ON sessions(token_hash)")
         conn.execute("INSERT OR IGNORE INTO playbook (id) VALUES (1)")
 
+
+DEMO_OWNER = "demo"
+
+def _visible(owner_id: str | None, contract_owner: Any) -> bool:
+    """owner_id None = internal/unscoped. Otherwise own + demo (null=legacy demo)."""
+    if owner_id is None:
+        return True
+    owner = contract_owner or DEMO_OWNER
+    return owner == DEMO_OWNER or owner == owner_id
+
+def _own(owner_id: str | None, contract_owner: Any) -> bool:
+    if owner_id is None:
+        return True
+    return (contract_owner or DEMO_OWNER) == owner_id and owner_id != DEMO_OWNER
 
 def save_contract_bundle(
     contract: dict[str, Any],
@@ -154,8 +184,8 @@ def save_contract_bundle(
                 id, title, filename, file_path, contract_type, parties_json,
                 effective_date, expiration_date, auto_renewal, renewal_notice_days,
                 notice_deadline_date, payment_terms_json, health_score,
-                executive_summary, status, model_trace_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                executive_summary, status, model_trace_json, created_at, user_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 contract["id"],
@@ -175,6 +205,7 @@ def save_contract_bundle(
                 contract.get("status", "In Review"),
                 json.dumps(contract.get("model_trace", {})),
                 contract.get("created_at", ""),
+                contract.get("user_id") or DEMO_OWNER,
             ),
         )
 
@@ -266,11 +297,11 @@ def save_contract_bundle(
         )
 
 
-def list_contracts(db_path: Path | str | None = None) -> list[dict[str, Any]]:
+def list_contracts(db_path: Path | str | None = None, owner_id: str | None = None) -> list[dict[str, Any]]:
     """Return all contracts ordered newest first with summary counts."""
     if _use_supabase(db_path):
         try:
-            return _sb_list_contracts()
+            return _sb_list_contracts(owner_id)
         except Exception as exc:
             _sb_mark_failed(exc)
     init_db(db_path)
@@ -278,6 +309,8 @@ def list_contracts(db_path: Path | str | None = None) -> list[dict[str, Any]]:
         rows = conn.execute("SELECT * FROM contracts ORDER BY created_at DESC").fetchall()
         result = []
         for row in rows:
+            if not _visible(owner_id, row["user_id"] if "user_id" in row.keys() else None):
+                continue
             item = _hydrate_contract_row(row)
             cid = item["id"]
             item["risk_count"] = conn.execute(
@@ -293,17 +326,17 @@ def list_contracts(db_path: Path | str | None = None) -> list[dict[str, Any]]:
         return result
 
 
-def get_contract_detail(contract_id: str, db_path: Path | str | None = None) -> dict[str, Any] | None:
+def get_contract_detail(contract_id: str, db_path: Path | str | None = None, owner_id: str | None = None) -> dict[str, Any] | None:
     """Load a contract along with its risks, obligations, reminders, and chunk count."""
     if _use_supabase(db_path):
         try:
-            return _sb_get_contract_detail(contract_id)
+            return _sb_get_contract_detail(contract_id, owner_id)
         except Exception as exc:
             _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
         row = conn.execute("SELECT * FROM contracts WHERE id = ?", (contract_id,)).fetchone()
-        if row is None:
+        if row is None or not _visible(owner_id, row["user_id"] if "user_id" in row.keys() else None):
             return None
         contract = _hydrate_contract_row(row)
         contract["risks"] = [
@@ -336,32 +369,44 @@ def get_contract_detail(contract_id: str, db_path: Path | str | None = None) -> 
 
 
 def update_obligation_status(
-    obligation_id: str, status: str, db_path: Path | str | None = None
+    obligation_id: str, status: str, db_path: Path | str | None = None,
+    owner_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Update an obligation status and return the updated row."""
     if _use_supabase(db_path):
         try:
-            return _sb_update_obligation_status(obligation_id, status)
+            return _sb_update_obligation_status(obligation_id, status, owner_id)
         except Exception as exc:
             _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
+        if owner_id is not None:
+            own = conn.execute(
+                "SELECT c.user_id FROM obligations o JOIN contracts c ON o.contract_id=c.id WHERE o.id=?",
+                (obligation_id,)).fetchone()
+            if not own or not _own(owner_id, own[0]):
+                return None
         conn.execute("UPDATE obligations SET status = ? WHERE id = ?", (status, obligation_id))
         row = conn.execute("SELECT * FROM obligations WHERE id = ?", (obligation_id,)).fetchone()
         return dict(row) if row else None
 
 
 def update_contract_status(
-    contract_id: str, status: str, db_path: Path | str | None = None
+    contract_id: str, status: str, db_path: Path | str | None = None,
+    owner_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Update contract lifecycle stage (In Review, Negotiating, Active, Expiring Soon, Archived)."""
     if _use_supabase(db_path):
         try:
-            return _sb_update_contract_status(contract_id, status)
+            return _sb_update_contract_status(contract_id, status, owner_id)
         except Exception as exc:
             _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
+        if owner_id is not None:
+            own = conn.execute("SELECT user_id FROM contracts WHERE id=?", (contract_id,)).fetchone()
+            if not own or not _own(owner_id, own[0]):
+                return None
         conn.execute("UPDATE contracts SET status = ? WHERE id = ?", (status, contract_id))
         row = conn.execute("SELECT * FROM contracts WHERE id = ?", (contract_id,)).fetchone()
         return _hydrate_contract_row(row) if row else None
@@ -416,11 +461,11 @@ def save_playbook(policy: dict[str, Any], db_path: Path | str | None = None) -> 
     return get_playbook(db_path)
 
 
-def get_risk_by_id(risk_id: str, db_path: Path | str | None = None) -> dict[str, Any] | None:
+def get_risk_by_id(risk_id: str, db_path: Path | str | None = None, owner_id: str | None = None) -> dict[str, Any] | None:
     """Fetch a single risk item with parent contract metadata."""
     if _use_supabase(db_path):
         try:
-            return _sb_get_risk_by_id(risk_id)
+            return _sb_get_risk_by_id(risk_id, owner_id)
         except Exception as exc:
             _sb_mark_failed(exc)
     init_db(db_path)
@@ -430,8 +475,10 @@ def get_risk_by_id(risk_id: str, db_path: Path | str | None = None) -> dict[str,
             return None
         risk = _hydrate_risk_row(row)
         c_row = conn.execute(
-            "SELECT id, title, parties_json FROM contracts WHERE id = ?", (risk["contract_id"],)
+            "SELECT id, title, parties_json, user_id FROM contracts WHERE id = ?", (risk["contract_id"],)
         ).fetchone()
+        if c_row and not _visible(owner_id, c_row["user_id"]):
+            return None
         if c_row:
             risk["contract_title"] = c_row["title"]
             risk["parties"] = json.loads(c_row["parties_json"])
@@ -439,16 +486,20 @@ def get_risk_by_id(risk_id: str, db_path: Path | str | None = None) -> dict[str,
 
 
 def get_contract_chunks_with_embeddings(
-    contract_id: str, db_path: Path | str | None = None
+    contract_id: str, db_path: Path | str | None = None, owner_id: str | None = None
 ) -> list[dict[str, Any]]:
     """Return chunks with parsed embeddings for semantic clause alignment."""
     if _use_supabase(db_path):
         try:
-            return _sb_get_contract_chunks_with_embeddings(contract_id)
+            return _sb_get_contract_chunks_with_embeddings(contract_id, owner_id)
         except Exception as exc:
             _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
+        if owner_id is not None:
+            own = conn.execute("SELECT user_id FROM contracts WHERE id=?", (contract_id,)).fetchone()
+            if not own or not _visible(owner_id, own[0]):
+                return []
         rows = conn.execute(
             "SELECT id, contract_id, page_number, section_title, content, embedding_json FROM chunks WHERE contract_id = ? ORDER BY page_number ASC",
             (contract_id,),
@@ -472,11 +523,12 @@ def hybrid_search_chunks(
     contract_id: str | None = None,
     top_k: int = 12,
     db_path: Path | str | None = None,
+    owner_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Retrieve top candidate chunks using cosine vector similarity + keyword overlap."""
     if _use_supabase(db_path):
         try:
-            return _sb_hybrid_search_chunks(query, query_embedding, contract_id, top_k)
+            return _sb_hybrid_search_chunks(query, query_embedding, contract_id, top_k, owner_id)
         except Exception as exc:
             _sb_mark_failed(exc)
     init_db(db_path)
@@ -485,7 +537,7 @@ def hybrid_search_chunks(
         if contract_id:
             rows = conn.execute(
                 """
-                SELECT ch.*, c.title AS contract_title
+                SELECT ch.*, c.title AS contract_title, c.user_id AS contract_owner
                 FROM chunks ch JOIN contracts c ON ch.contract_id = c.id
                 WHERE ch.contract_id = ?
                 """,
@@ -494,13 +546,15 @@ def hybrid_search_chunks(
         else:
             rows = conn.execute(
                 """
-                SELECT ch.*, c.title AS contract_title
+                SELECT ch.*, c.title AS contract_title, c.user_id AS contract_owner
                 FROM chunks ch JOIN contracts c ON ch.contract_id = c.id
                 """
             ).fetchall()
 
     scored: list[dict[str, Any]] = []
     for row in rows:
+        if not _visible(owner_id, row["contract_owner"]):
+            continue
         content = row["content"]
         vec_score = 0.0
         if query_embedding:
@@ -525,11 +579,11 @@ def hybrid_search_chunks(
     return scored[:top_k]
 
 
-def list_due_reminders(up_to_date: str | None = None, db_path: Path | str | None = None) -> list[dict[str, Any]]:
+def list_due_reminders(up_to_date: str | None = None, db_path: Path | str | None = None, owner_id: str | None = None, include_demo: bool = True) -> list[dict[str, Any]]:
     """Return reminders scheduled on or before up_to_date (defaults to 30 days ahead)."""
     if _use_supabase(db_path):
         try:
-            return _sb_list_due_reminders(up_to_date)
+            return _sb_list_due_reminders(up_to_date, owner_id, include_demo)
         except Exception as exc:
             _sb_mark_failed(exc)
     init_db(db_path)
@@ -537,14 +591,16 @@ def list_due_reminders(up_to_date: str | None = None, db_path: Path | str | None
     with get_connection(db_path) as conn:
         rows = conn.execute(
             """
-            SELECT r.*, c.title AS contract_title
+            SELECT r.*, c.title AS contract_title, c.user_id AS contract_owner
             FROM reminders r JOIN contracts c ON r.contract_id = c.id
             WHERE r.trigger_date <= ?
             ORDER BY r.trigger_date ASC
             """,
             (cutoff,),
         ).fetchall()
-        return [_hydrate_reminder_row(r, include_title=True) for r in rows]
+        return [_hydrate_reminder_row(r, include_title=True) for r in rows
+                if _visible(owner_id, r["contract_owner"])
+                and (include_demo or _own(owner_id, r["contract_owner"]))]
 
 
 def mark_reminders_sent(reminder_ids: list[str], db_path: Path | str | None = None) -> None:
@@ -561,14 +617,14 @@ def mark_reminders_sent(reminder_ids: list[str], db_path: Path | str | None = No
         conn.executemany("UPDATE reminders SET sent = 1 WHERE id = ?", [(rid,) for rid in reminder_ids])
 
 
-def get_portfolio_snapshot(db_path: Path | str | None = None) -> dict[str, Any]:
+def get_portfolio_snapshot(db_path: Path | str | None = None, owner_id: str | None = None) -> dict[str, Any]:
     """Compute live portfolio metrics and structured rows for SQL-routed chat queries."""
     if _use_supabase(db_path):
         try:
-            return _sb_get_portfolio_snapshot()
+            return _sb_get_portfolio_snapshot(owner_id)
         except Exception as exc:
             _sb_mark_failed(exc)
-    contracts = list_contracts(db_path)
+    contracts = list_contracts(db_path, owner_id=owner_id)
     today = date.today()
     renewals_30d = []
     for c in contracts:
@@ -592,17 +648,20 @@ def get_portfolio_snapshot(db_path: Path | str | None = None) -> dict[str, Any]:
                 """
             ).fetchall()
         ]
+        visible_ids = {c["id"] for c in contracts}
+        all_obligations = [o for o in all_obligations if o["contract_id"] in visible_ids]
         open_obligations = [o for o in all_obligations if o["status"] != "completed"]
         all_risks = [
             dict(r)
             for r in conn.execute(
                 """
-                SELECT r.severity, r.kind, r.pillar, r.title, r.source_page, c.title AS contract_title
+                SELECT r.contract_id, r.severity, r.kind, r.pillar, r.title, r.source_page, c.title AS contract_title
                 FROM risks r JOIN contracts c ON r.contract_id = c.id
                 """
             ).fetchall()
         ]
 
+    all_risks = [r for r in all_risks if r["contract_id"] in visible_ids]
     avg_score = round(sum(c["health_score"] for c in contracts) / len(contracts)) if contracts else 100
     return {
         "total_contracts": len(contracts),
@@ -652,6 +711,8 @@ def _hydrate_contract_row(row: Any) -> dict[str, Any]:
         "status": row["status"] if "status" in row.keys() else "In Review",
         "model_trace": _json_field(row, "model_trace_json", "model_trace", {}),
         "created_at": row["created_at"],
+        "user_id": (row["user_id"] if "user_id" in row.keys() else None) or DEMO_OWNER,
+        "is_demo": ((row["user_id"] if "user_id" in row.keys() else None) or DEMO_OWNER) == DEMO_OWNER,
     }
 
 
@@ -808,17 +869,48 @@ def _sb_mark_failed(exc: Exception | None = None) -> None:
         _sb_record_error(exc)
     _SB_FAILED_UNTIL = time.time() + 60
 
+_SB_SCHEMA_CACHE: dict[str, Any] = {"at": 0.0, "user_id": None, "auth": None}
+
+def _sb_schema_probe() -> dict[str, Any]:
+    """Detect whether auth migration SQL has been run (cached 30s)."""
+    if time.time() - _SB_SCHEMA_CACHE["at"] < 30 and _SB_SCHEMA_CACHE["user_id"] is not None:
+        return _SB_SCHEMA_CACHE
+    result = {"at": time.time(), "user_id": False, "auth": False}
+    try:
+        _sb_request("GET", "cl_contracts", {"select": "user_id", "limit": "1"})
+        result["user_id"] = True
+    except Exception:
+        pass
+    try:
+        _sb_request("GET", "cl_users", {"select": "id", "limit": "1"})
+        _sb_request("GET", "cl_sessions", {"select": "id", "limit": "1"})
+        result["auth"] = True
+    except Exception:
+        pass
+    _SB_SCHEMA_CACHE.update(result)
+    return _SB_SCHEMA_CACHE
+
+def _sb_has_user_id() -> bool:
+    return bool(_sb_schema_probe()["user_id"])
+
+def _sb_has_auth() -> bool:
+    return bool(_sb_schema_probe()["auth"])
+
 def database_status() -> dict[str, Any]:
     """Safe status for /api/health: backend name only, never keys/URL host secrets."""
     cfg = _sb_config()
     if cfg is None:
-        return {"database": "sqlite", "supabase_configured": False}
+        return {"database": "sqlite", "supabase_configured": False,
+                "auth_ready": True, "auth_schema": "sqlite"}
     base = {"supabase_configured": True, "supabase_key_kind": _sb_key_kind(cfg[1])}
     if time.time() < _SB_FAILED_UNTIL:
         return {"database": "sqlite-fallback", **base, "supabase_error": _SB_LAST_ERROR}
     try:
         _sb_request("GET", "cl_playbook", {"select": "id", "limit": "1"})
-        return {"database": "supabase", **base}
+        probe = _sb_schema_probe()
+        ready = bool(probe["user_id"] and probe["auth"])
+        return {"database": "supabase", **base, "auth_ready": ready,
+                "auth_schema": "ready" if ready else "missing_run_auth_migration_sql"}
     except Exception as exc:
         _sb_mark_failed(exc)
         return {"database": "sqlite-fallback", **base, "supabase_error": _SB_LAST_ERROR}
@@ -876,7 +968,8 @@ def _contract_sb_row(c: dict[str, Any]) -> dict[str, Any]:
         "notice_deadline_date": c.get("notice_deadline_date"), "payment_terms": c.get("payment_terms", []),
         "health_score": int(c.get("health_score", 70)), "executive_summary": c.get("executive_summary", ""),
         "status": c.get("status", "In Review"), "model_trace": c.get("model_trace", {}),
-        "created_at": c.get("created_at", "")}
+        "created_at": c.get("created_at", ""),
+        **({"user_id": c.get("user_id") or DEMO_OWNER} if _sb_has_user_id() else {})}
 
 def _sb_save_contract_bundle(contract, chunks, risks, obligations, reminders) -> None:
     _sb_upsert("cl_contracts", [_contract_sb_row(contract)])
@@ -897,8 +990,8 @@ def _sb_save_contract_bundle(contract, chunks, risks, obligations, reminders) ->
         "obligation_id": r.get("obligation_id"), "trigger_date": r["trigger_date"], "message": r["message"],
         "channel": r.get("channel", "in_app"), "sent": bool(r.get("sent"))} for r in reminders])
 
-def _sb_list_contracts() -> list[dict[str, Any]]:
-    contracts = [_hydrate_contract_row(r) for r in _sb_select("cl_contracts", {"order": "created_at.desc"})]
+def _sb_list_contracts(owner_id: str | None = None) -> list[dict[str, Any]]:
+    contracts = [_hydrate_contract_row(r) for r in _sb_select("cl_contracts", {"order": "created_at.desc"}) if _visible(owner_id, r.get("user_id"))]
     risks = _sb_select("cl_risks", {"select": "contract_id,severity"})
     obs = _sb_select("cl_obligations", {"select": "contract_id,status"})
     for item in contracts:
@@ -908,9 +1001,9 @@ def _sb_list_contracts() -> list[dict[str, Any]]:
         item["open_obligations"] = sum(1 for o in obs if o["contract_id"] == cid and o["status"] != "completed")
     return contracts
 
-def _sb_get_contract_detail(contract_id: str) -> dict[str, Any] | None:
+def _sb_get_contract_detail(contract_id: str, owner_id: str | None = None) -> dict[str, Any] | None:
     rows = _sb_select("cl_contracts", {"id": f"eq.{contract_id}"})
-    if not rows:
+    if not rows or not _visible(owner_id, rows[0].get("user_id")):
         return None
     contract = _hydrate_contract_row(rows[0])
     contract["risks"] = [_hydrate_risk_row(r) for r in _sb_select("cl_risks", {"contract_id": f"eq.{contract_id}"})]
@@ -923,10 +1016,23 @@ def _sb_get_contract_detail(contract_id: str) -> dict[str, Any] | None:
                       "select": "id,page_number,section_title,content"})]
     return contract
 
-def _sb_update_obligation_status(obligation_id: str, status: str):
+def _sb_contract_owner(contract_id: str) -> str | None:
+    if not _sb_has_user_id():
+        rows = _sb_select("cl_contracts", {"id": f"eq.{contract_id}", "select": "id"})
+        return DEMO_OWNER if rows else None
+    rows = _sb_select("cl_contracts", {"id": f"eq.{contract_id}", "select": "id,user_id"})
+    return (rows[0].get("user_id") or DEMO_OWNER) if rows else None
+
+def _sb_update_obligation_status(obligation_id: str, status: str, owner_id: str | None = None):
+    if owner_id is not None:
+        rows = _sb_select("cl_obligations", {"id": f"eq.{obligation_id}", "select": "id,contract_id"})
+        if not rows or not _own(owner_id, _sb_contract_owner(rows[0]["contract_id"])):
+            return None
     return _sb_patch("cl_obligations", obligation_id, {"status": status})
 
-def _sb_update_contract_status(contract_id: str, status: str):
+def _sb_update_contract_status(contract_id: str, status: str, owner_id: str | None = None):
+    if owner_id is not None and not _own(owner_id, _sb_contract_owner(contract_id)):
+        return None
     row = _sb_patch("cl_contracts", contract_id, {"status": status})
     return _hydrate_contract_row(row) if row else None
 
@@ -946,9 +1052,9 @@ def _sb_save_playbook(policy: dict[str, Any]) -> dict[str, Any]:
         "max_renewal_uplift_pct": int(policy.get("max_renewal_uplift_pct", 5))}])
     return _sb_get_playbook()
 
-def _sb_get_risk_by_id(risk_id: str):
+def _sb_get_risk_by_id(risk_id: str, owner_id: str | None = None):
     rows = _sb_select("cl_risks", {"id": f"eq.{risk_id}"})
-    if not rows:
+    if not rows or not _visible(owner_id, _sb_contract_owner(rows[0]["contract_id"])):
         return None
     risk = _hydrate_risk_row(rows[0])
     c = _sb_select("cl_contracts", {"id": f"eq.{risk['contract_id']}", "select": "id,title,parties"})
@@ -956,18 +1062,25 @@ def _sb_get_risk_by_id(risk_id: str):
         risk["contract_title"] = c[0]["title"]; risk["parties"] = c[0]["parties"]
     return risk
 
-def _sb_get_contract_chunks_with_embeddings(contract_id: str):
+def _sb_get_contract_chunks_with_embeddings(contract_id: str, owner_id: str | None = None):
+    if owner_id is not None and not _visible(owner_id, _sb_contract_owner(contract_id)):
+        return []
     return [{"id": r["id"], "contract_id": r["contract_id"], "page_number": r["page_number"],
         "section_title": r["section_title"], "content": r["content"],
         "embedding": r.get("embedding") or []} for r in _sb_select(
         "cl_chunks", {"contract_id": f"eq.{contract_id}", "order": "page_number.asc"})]
 
-def _sb_hybrid_search_chunks(query, query_embedding, contract_id, top_k):
-    titles = {c["id"]: c["title"] for c in _sb_select("cl_contracts", {"select": "id,title"})}
+def _sb_hybrid_search_chunks(query, query_embedding, contract_id, top_k, owner_id=None):
+    _sel = "id,title,user_id" if _sb_has_user_id() else "id,title"
+    visible = {c["id"]: c["title"] for c in _sb_select("cl_contracts", {"select": _sel})
+               if _visible(owner_id, c.get("user_id"))}
+    titles = visible
     q = {"contract_id": f"eq.{contract_id}"} if contract_id else {}
     rows = _sb_select("cl_chunks", q)
     terms = _tokenize(query); scored = []
     for row in rows:
+        if row["contract_id"] not in titles:
+            continue
         vec = _cosine_similarity(query_embedding, row.get("embedding") or []) if query_embedding else 0.0
         kw = _keyword_overlap_score(terms, row["content"])
         combined = (0.72 * vec + 0.28 * kw) if query_embedding else kw
@@ -977,12 +1090,18 @@ def _sb_hybrid_search_chunks(query, query_embedding, contract_id, top_k):
     scored.sort(key=lambda i: i["score"], reverse=True)
     return scored[:top_k]
 
-def _sb_list_due_reminders(up_to_date):
+def _sb_list_due_reminders(up_to_date, owner_id=None, include_demo=True):
     cutoff = up_to_date or date.fromordinal(date.today().toordinal() + 30).isoformat()
-    titles = {c["id"]: c["title"] for c in _sb_select("cl_contracts", {"select": "id,title"})}
+    _sel = "id,title,user_id" if _sb_has_user_id() else "id,title"
+    owners = {c["id"]: (c.get("user_id") or DEMO_OWNER) for c in _sb_select("cl_contracts", {"select": _sel})}
+    titles = {c["id"]: c["title"] for c in _sb_select("cl_contracts", {"select": "id,title"})
+              if _visible(owner_id, owners.get(c["id"]))
+              and (include_demo or _own(owner_id, owners.get(c["id"])))}
     rows = _sb_select("cl_reminders", {"trigger_date": f"lte.{cutoff}", "order": "trigger_date.asc"})
     out = []
     for r in rows:
+        if r["contract_id"] not in titles:
+            continue
         item = _hydrate_reminder_row(r); item["contract_title"] = titles.get(r["contract_id"], ""); out.append(item)
     return out
 
@@ -990,8 +1109,8 @@ def _sb_mark_reminders_sent(reminder_ids) -> None:
     for rid in reminder_ids or []:
         _sb_patch("cl_reminders", rid, {"sent": True})
 
-def _sb_get_portfolio_snapshot() -> dict[str, Any]:
-    contracts = _sb_list_contracts(); today = date.today(); renewals = []
+def _sb_get_portfolio_snapshot(owner_id: str | None = None) -> dict[str, Any]:
+    contracts = _sb_list_contracts(owner_id); today = date.today(); renewals = []
     for c in contracts:
         target = c.get("notice_deadline_date") or c.get("expiration_date")
         if target:
@@ -1002,12 +1121,13 @@ def _sb_get_portfolio_snapshot() -> dict[str, Any]:
             except ValueError:
                 pass
     titles = {c["id"]: c["title"] for c in contracts}
-    all_ob = sorted(_sb_select("cl_obligations"), key=lambda o: o.get("due_date") or "9999-12-31")
+    all_ob = sorted((o for o in _sb_select("cl_obligations") if o["contract_id"] in titles),
+                    key=lambda o: o.get("due_date") or "9999-12-31")
     for o in all_ob: o["contract_title"] = titles.get(o["contract_id"], "")
     open_ob = [o for o in all_ob if o["status"] != "completed"]
     risks = [{"severity": r["severity"], "kind": r["kind"], "pillar": r["pillar"], "title": r["title"],
         "source_page": r.get("source_page"), "contract_title": titles.get(r["contract_id"], "")}
-        for r in _sb_select("cl_risks")]
+        for r in _sb_select("cl_risks") if r["contract_id"] in titles]
     return {"total_contracts": len(contracts),
         "avg_health_score": round(sum(c["health_score"] for c in contracts) / len(contracts)) if contracts else 100,
         "renewals_next_30_days": renewals, "open_obligations_count": len(open_ob),
@@ -1018,14 +1138,97 @@ def _sb_get_portfolio_snapshot() -> dict[str, Any]:
             "notice_deadline_date": c["notice_deadline_date"], "payment_terms": c["payment_terms"]}
             for c in contracts], "risks_summary": risks}
 
-def delete_contract(contract_id: str, db_path: Path | str | None = None) -> bool:
+def delete_contract(contract_id: str, db_path: Path | str | None = None,
+                    owner_id: str | None = None) -> bool:
     if _use_supabase(db_path):
         try:
+            if owner_id is not None and not _own(owner_id, _sb_contract_owner(contract_id)):
+                return False
             rows = _sb_request("DELETE", "cl_contracts", {"id": f"eq.{contract_id}"})
             return bool(rows)
         except Exception as exc:
             _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
-        cur = conn.execute("DELETE FROM contracts WHERE id = ?", (contract_id,))
+        if owner_id is not None:
+            cur = conn.execute("DELETE FROM contracts WHERE id = ? AND user_id = ?",
+                               (contract_id, owner_id))
+        else:
+            cur = conn.execute("DELETE FROM contracts WHERE id = ?", (contract_id,))
         return cur.rowcount > 0
+
+
+# ---------------- Auth users/sessions + guest merge ----------------
+# Supabase when cl_users/cl_sessions exist; otherwise SQLite fallback so
+# auth still works locally / before the migration SQL is run. A missing
+# auth table must NOT trip the contracts Supabase cooldown.
+def _auth_use_supabase(db_path: Path | str | None = None) -> bool:
+    return db_path is None and _sb_config() is not None and _sb_has_auth()
+
+def create_user(user: dict[str, Any], db_path: Path | str | None = None) -> None:
+    if _auth_use_supabase(db_path):
+        _sb_upsert("cl_users", [user]); return
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        conn.execute("INSERT INTO users (id,email,password_hash,created_at) VALUES (?,?,?,?)",
+                     (user["id"], user["email"], user["password_hash"], user.get("created_at", "")))
+
+def get_user_by_email(email: str, db_path: Path | str | None = None) -> dict[str, Any] | None:
+    if _auth_use_supabase(db_path):
+        rows = _sb_select("cl_users", {"email": f"eq.{email}"})
+        return rows[0] if rows else None
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        return dict(row) if row else None
+
+def get_user_by_id(user_id: str, db_path: Path | str | None = None) -> dict[str, Any] | None:
+    if _auth_use_supabase(db_path):
+        rows = _sb_select("cl_users", {"id": f"eq.{user_id}"})
+        return rows[0] if rows else None
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+def create_session(session: dict[str, Any], db_path: Path | str | None = None) -> None:
+    if _auth_use_supabase(db_path):
+        _sb_upsert("cl_sessions", [session]); return
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        conn.execute("INSERT INTO sessions (id,user_id,token_hash,expires_at,created_at) VALUES (?,?,?,?,?)",
+                     (session["id"], session["user_id"], session["token_hash"],
+                      session["expires_at"], session.get("created_at", "")))
+
+def get_session_by_token_hash(token_hash: str, db_path: Path | str | None = None) -> dict[str, Any] | None:
+    if _auth_use_supabase(db_path):
+        rows = _sb_select("cl_sessions", {"token_hash": f"eq.{token_hash}"})
+        return rows[0] if rows else None
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT * FROM sessions WHERE token_hash=?", (token_hash,)).fetchone()
+        return dict(row) if row else None
+
+def delete_session_by_token_hash(token_hash: str, db_path: Path | str | None = None) -> None:
+    if _auth_use_supabase(db_path):
+        _sb_request("DELETE", "cl_sessions", {"token_hash": f"eq.{token_hash}"}); return
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
+
+def merge_guest_workspace(guest_id: str, user_id: str,
+                          db_path: Path | str | None = None) -> int:
+    """Move a guest workspace (guest:<uuid>) into the new account."""
+    guest_owner = guest_id if guest_id.startswith("guest:") else f"guest:{guest_id}"
+    if _use_supabase(db_path) and _sb_has_user_id():
+        rows = _sb_select("cl_contracts", {"user_id": f"eq.{guest_owner}", "select": "id"})
+        for r in rows:
+            _sb_patch("cl_contracts", r["id"], {"user_id": user_id})
+        return len(rows)
+    if db_path is None and _sb_config() is not None:
+        return 0  # Supabase contracts, migration not run yet: nothing scoped to move
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        cur = conn.execute("UPDATE contracts SET user_id=? WHERE user_id=?", (user_id, guest_owner))
+        return cur.rowcount
+

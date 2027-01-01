@@ -56,7 +56,7 @@
   <form class="auth-card" id="loginForm">
     <a href="/" class="brand"><span class="dot"></span><span>ContractLens</span></a>
     <div>
-      <h1>Sign in to your workspace</h1>
+      <h1 id="authTitle">Sign in to your workspace</h1>
       <p>Manage agreements, legal playbooks, and renewal alerts.</p>
     </div>
     <label>
@@ -71,19 +71,56 @@
       Password
       <input id="passInput" type="password" placeholder="••••••••" required />
     </label>
-    <button class="btn-primary" type="submit">Continue to Workspace</button>
+    <p id="authError" style="color:#e88;min-height:16px"></p>
+    <button class="btn-primary" type="submit" id="authSubmit">Sign In</button>
+    <button class="btn-ghost" type="button" id="authToggle">New here? Create account</button>
     <div class="sep">or</div>
-    <a href="/studio" class="btn-ghost">Continue without signing in</a>
+    <a href="/studio" class="btn-ghost" id="guestBtn">Continue as Guest</a>
     <div class="makers">Made by <a href="https://github.com/khushee042-ctrl" target="_blank" rel="noopener">@khushee042-ctrl</a> &amp; <a href="https://github.com/nishikasingh158-cell" target="_blank" rel="noopener">@nishikasingh158-cell</a></div>
   </form>
 
   <script>
-    // Ready to wire directly into supabase.auth.signInWithPassword({ email, password })
-    document.getElementById("loginForm").addEventListener("submit", (e) => {
+    let mode = "login";
+    function guestId() {
+      let id = localStorage.getItem("cl_guest_id");
+      if (!id) { id = crypto.randomUUID(); localStorage.setItem("cl_guest_id", id); }
+      return id;
+    }
+    guestId();
+    const err = document.getElementById("authError");
+    document.getElementById("authToggle").addEventListener("click", () => {
+      mode = mode === "login" ? "signup" : "login";
+      document.getElementById("authTitle").textContent =
+        mode === "login" ? "Sign in to your workspace" : "Create your account";
+      document.getElementById("authSubmit").textContent =
+        mode === "login" ? "Sign In" : "Create Account";
+      document.getElementById("authToggle").textContent =
+        mode === "login" ? "New here? Create account" : "Already have an account? Sign in";
+      err.textContent = "";
+    });
+    document.getElementById("guestBtn").addEventListener("click", () => {
+      localStorage.removeItem("cl_token");
+      localStorage.removeItem("cl_user_email");
+    });
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      localStorage.setItem("cl_workspace", document.getElementById("orgInput").value.trim() || "Workspace");
-      localStorage.setItem("cl_user_email", document.getElementById("emailInput").value.trim());
-      window.location.href = "/studio";
+      err.textContent = "";
+      const email = document.getElementById("emailInput").value.trim();
+      const password = document.getElementById("passInput").value;
+      try {
+        const res = await fetch("/api/auth/" + mode, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-ContractLens-Guest": guestId() },
+          body: JSON.stringify({ email, password, guest_id: guestId() }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Something went wrong. Try again.");
+        localStorage.setItem("cl_token", data.token);
+        localStorage.setItem("cl_user_email", data.user.email);
+        localStorage.setItem("cl_workspace",
+          document.getElementById("orgInput").value.trim() || "Workspace");
+        window.location.href = "/studio";
+      } catch (ex) { err.textContent = ex.message; }
     });
   </script>
 </body>

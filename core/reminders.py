@@ -13,10 +13,11 @@ from core import storage
 def run_reminder_check(
     days_ahead: int = 30,
     db_path: Path | str | None = None,
+    owner_id: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate reminders due within `days_ahead` and mark newly triggered in-app alerts."""
     cutoff = (date.today() + timedelta(days=days_ahead)).isoformat()
-    due = storage.list_due_reminders(up_to_date=cutoff, db_path=db_path)
+    due = storage.list_due_reminders(up_to_date=cutoff, db_path=db_path, owner_id=owner_id, include_demo=owner_id is None)
     unsent = [r for r in due if not r["sent"]]
 
     if unsent:
@@ -26,7 +27,7 @@ def run_reminder_check(
         "checked_up_to": cutoff,
         "due_count": len(due),
         "newly_triggered": unsent,
-        "reminders": storage.list_due_reminders(up_to_date=cutoff, db_path=db_path),
+        "reminders": storage.list_due_reminders(up_to_date=cutoff, db_path=db_path, owner_id=owner_id),
     }
 
 

@@ -17,10 +17,10 @@ def _ics_escape(value: str) -> str:
     )
 
 
-def export_deadlines_to_ics(db_path: str | None = None) -> str:
+def export_deadlines_to_ics(db_path: str | None = None, owner_id: str | None = None) -> str:
     """Export all contract notice deadlines, expirations, and dated obligations as RFC-5545 .ics."""
-    contracts = storage.list_contracts(db_path)
-    snapshot = storage.get_portfolio_snapshot(db_path)
+    contracts = storage.list_contracts(db_path, owner_id=owner_id)
+    snapshot = storage.get_portfolio_snapshot(db_path, owner_id=owner_id)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
     lines = [
