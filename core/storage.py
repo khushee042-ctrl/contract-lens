@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import os
@@ -43,8 +44,8 @@ def init_db(db_path: Path | str | None = None) -> None:
     if _use_supabase(db_path):
         try:
             return _sb_init_db()
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     with get_connection(db_path) as conn:
         conn.executescript(
             """
@@ -143,8 +144,8 @@ def save_contract_bundle(
     if _use_supabase(db_path):
         try:
             return _sb_save_contract_bundle(contract, chunks, risks, obligations, reminders)
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
         conn.execute(
@@ -270,8 +271,8 @@ def list_contracts(db_path: Path | str | None = None) -> list[dict[str, Any]]:
     if _use_supabase(db_path):
         try:
             return _sb_list_contracts()
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
         rows = conn.execute("SELECT * FROM contracts ORDER BY created_at DESC").fetchall()
@@ -297,8 +298,8 @@ def get_contract_detail(contract_id: str, db_path: Path | str | None = None) -> 
     if _use_supabase(db_path):
         try:
             return _sb_get_contract_detail(contract_id)
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
         row = conn.execute("SELECT * FROM contracts WHERE id = ?", (contract_id,)).fetchone()
@@ -341,8 +342,8 @@ def update_obligation_status(
     if _use_supabase(db_path):
         try:
             return _sb_update_obligation_status(obligation_id, status)
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
         conn.execute("UPDATE obligations SET status = ? WHERE id = ?", (status, obligation_id))
@@ -357,8 +358,8 @@ def update_contract_status(
     if _use_supabase(db_path):
         try:
             return _sb_update_contract_status(contract_id, status)
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
         conn.execute("UPDATE contracts SET status = ? WHERE id = ?", (status, contract_id))
@@ -371,8 +372,8 @@ def get_playbook(db_path: Path | str | None = None) -> dict[str, Any]:
     if _use_supabase(db_path):
         try:
             return _sb_get_playbook()
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
         row = conn.execute("SELECT * FROM playbook WHERE id = 1").fetchone()
@@ -390,8 +391,8 @@ def save_playbook(policy: dict[str, Any], db_path: Path | str | None = None) -> 
     if _use_supabase(db_path):
         try:
             return _sb_save_playbook(policy)
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
         conn.execute(
@@ -420,8 +421,8 @@ def get_risk_by_id(risk_id: str, db_path: Path | str | None = None) -> dict[str,
     if _use_supabase(db_path):
         try:
             return _sb_get_risk_by_id(risk_id)
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
         row = conn.execute("SELECT * FROM risks WHERE id = ?", (risk_id,)).fetchone()
@@ -444,8 +445,8 @@ def get_contract_chunks_with_embeddings(
     if _use_supabase(db_path):
         try:
             return _sb_get_contract_chunks_with_embeddings(contract_id)
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
         rows = conn.execute(
@@ -476,8 +477,8 @@ def hybrid_search_chunks(
     if _use_supabase(db_path):
         try:
             return _sb_hybrid_search_chunks(query, query_embedding, contract_id, top_k)
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     init_db(db_path)
     query_terms = _tokenize(query)
     with get_connection(db_path) as conn:
@@ -529,8 +530,8 @@ def list_due_reminders(up_to_date: str | None = None, db_path: Path | str | None
     if _use_supabase(db_path):
         try:
             return _sb_list_due_reminders(up_to_date)
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     init_db(db_path)
     cutoff = up_to_date or date.fromordinal(date.today().toordinal() + 30).isoformat()
     with get_connection(db_path) as conn:
@@ -551,8 +552,8 @@ def mark_reminders_sent(reminder_ids: list[str], db_path: Path | str | None = No
     if _use_supabase(db_path):
         try:
             return _sb_mark_reminders_sent(reminder_ids)
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     if not reminder_ids:
         return
     init_db(db_path)
@@ -565,8 +566,8 @@ def get_portfolio_snapshot(db_path: Path | str | None = None) -> dict[str, Any]:
     if _use_supabase(db_path):
         try:
             return _sb_get_portfolio_snapshot()
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     contracts = list_contracts(db_path)
     today = date.today()
     renewals_30d = []
@@ -718,31 +719,103 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
 # Supabase does not slow every request. No user/auth scoping exists in
 # ContractLens today (single shared workspace) and none is added here.
 _SB_FAILED_UNTIL = 0.0
+_SB_LAST_ERROR: dict[str, Any] | None = None
+
+def _clean_env(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        value = value[1:-1].strip()
+    return value
 
 def _sb_config() -> tuple[str, str] | None:
-    url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
-    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    url = _clean_env(os.getenv("SUPABASE_URL", "")).rstrip("/")
+    # Accept a dashboard/project URL pasted by mistake: keep scheme+host only
+    # when the host is a Supabase project host.
+    if ".supabase.co" in url:
+        parsed = urllib.parse.urlparse(url if "://" in url else "https://" + url)
+        if parsed.netloc:
+            url = f"{parsed.scheme or 'https'}://{parsed.netloc}"
+    key = _clean_env(os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""))
     return (url, key) if url and key else None
+
+def _sb_key_kind(key: str) -> str:
+    """Classify key type without revealing it (for safe health diagnostics)."""
+    if key.startswith("sb_secret_"):
+        return "secret"
+    if key.startswith("sb_publishable_"):
+        return "publishable-wrong-key"
+    parts = key.split(".")
+    if len(parts) == 3:
+        try:
+            payload = parts[1] + "=" * (-len(parts[1]) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(payload))
+            role = claims.get("role")
+            if role == "service_role":
+                return "service_role"
+            if role == "anon":
+                return "anon-wrong-key"
+            return "jwt-other-role"
+        except Exception:
+            return "jwt-unreadable"
+    return "unknown-format"
+
+def _sb_record_error(exc: Exception) -> None:
+    global _SB_LAST_ERROR
+    cfg = _sb_config()
+    key = cfg[1] if cfg else ""
+    status = getattr(exc, "code", None)
+    code = message = hint = ""
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            body = exc.read().decode("utf-8", "replace")
+            data = json.loads(body) if body else {}
+            if isinstance(data, dict):
+                code = str(data.get("code") or "")
+                message = str(data.get("message") or "")
+                hint = str(data.get("hint") or data.get("details") or "")
+        except Exception:
+            pass
+    text = f"{code} {message} {hint}".lower()
+    if key and _sb_key_kind(key).endswith("wrong-key"):
+        category = "wrong_key_type_use_secret_or_service_role"
+    elif status in (401, 403) or "42501" in text or "row-level security" in text or "permission denied" in text:
+        category = "auth_or_rls"
+    elif status == 404 or "pgrst205" in text or "could not find the table" in text or "schema cache" in text:
+        category = "table_missing_or_schema_cache"
+    elif status and status >= 400:
+        category = "postgrest_error"
+    else:
+        category = "network_or_unreachable"
+    def clean(v: str) -> str:
+        if key:
+            v = v.replace(key, "[redacted]")
+        return v[:200]
+    _SB_LAST_ERROR = {"status": status, "code": clean(code), "category": category,
+                      "message": clean(message), "hint": clean(hint)}
 
 def _use_supabase(db_path: Path | str | None = None) -> bool:
     return db_path is None and _sb_config() is not None and time.time() >= _SB_FAILED_UNTIL
 
-def _sb_mark_failed() -> None:
+def _sb_mark_failed(exc: Exception | None = None) -> None:
     global _SB_FAILED_UNTIL
+    if exc is not None:
+        _sb_record_error(exc)
     _SB_FAILED_UNTIL = time.time() + 60
 
 def database_status() -> dict[str, Any]:
     """Safe status for /api/health: backend name only, never keys/URL host secrets."""
-    if _sb_config() is None:
+    cfg = _sb_config()
+    if cfg is None:
         return {"database": "sqlite", "supabase_configured": False}
+    base = {"supabase_configured": True, "supabase_key_kind": _sb_key_kind(cfg[1])}
     if time.time() < _SB_FAILED_UNTIL:
-        return {"database": "sqlite-fallback", "supabase_configured": True}
+        return {"database": "sqlite-fallback", **base, "supabase_error": _SB_LAST_ERROR}
     try:
         _sb_request("GET", "cl_playbook", {"select": "id", "limit": "1"})
-        return {"database": "supabase", "supabase_configured": True}
-    except Exception:
-        _sb_mark_failed()
-        return {"database": "sqlite-fallback", "supabase_configured": True}
+        return {"database": "supabase", **base}
+    except Exception as exc:
+        _sb_mark_failed(exc)
+        return {"database": "sqlite-fallback", **base, "supabase_error": _SB_LAST_ERROR}
 
 def _sb_request(method: str, table: str, query: dict[str, str] | None = None, body: Any = None) -> Any:
     cfg = _sb_config()
@@ -753,8 +826,15 @@ def _sb_request(method: str, table: str, query: dict[str, str] | None = None, bo
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(f"{url}/rest/v1/{table}{qs}", data=data, method=method)
     req.add_header("apikey", key)
-    req.add_header("Authorization", f"Bearer {key}")
+    # New sb_secret_/sb_publishable_ keys are opaque, not JWTs: Supabase
+    # expects them in apikey only. Legacy service_role/anon JWTs go in both.
+    if not key.startswith("sb_"):
+        req.add_header("Authorization", f"Bearer {key}")
     req.add_header("Content-Type", "application/json")
+    req.add_header("User-Agent", "ContractLens/1.0 (server)")
+    req.add_header("Accept-Profile", "public")
+    if method in ("POST", "PATCH", "DELETE"):
+        req.add_header("Content-Profile", "public")
     if method == "POST":
         req.add_header("Prefer", "resolution=merge-duplicates,return=representation")
     elif method in ("PATCH", "DELETE"):
@@ -937,8 +1017,8 @@ def delete_contract(contract_id: str, db_path: Path | str | None = None) -> bool
         try:
             rows = _sb_request("DELETE", "cl_contracts", {"id": f"eq.{contract_id}"})
             return bool(rows)
-        except Exception:
-            _sb_mark_failed()
+        except Exception as exc:
+            _sb_mark_failed(exc)
     init_db(db_path)
     with get_connection(db_path) as conn:
         cur = conn.execute("DELETE FROM contracts WHERE id = ?", (contract_id,))
