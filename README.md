@@ -17,6 +17,20 @@ with every answer backed by a clickable page citation.
 
 ---
 
+## 📸 Screenshots
+
+**Landing — contract intelligence that catches risk before it renews**
+
+![ContractLens landing page](docs/screenshots/landing.png)
+
+**Studio — 3D contract vault with executive summary, parties and page citations**
+
+![ContractLens studio workspace](docs/screenshots/studio.png)
+
+**Sign in to your workspace**
+
+![ContractLens login](docs/screenshots/login.png)
+
 ## 🚨 The problem
 
 Businesses lose money to contracts nobody re-reads: silent auto-renewals, uncapped
