@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B0D11" />
+  <title>ContractLens · Workspace</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <a href="/" class="brand">
+        <span class="lens-dot"></span>
+        <span>ContractLens</span>
+      </a>
+      <span class="ws-pill" id="workspaceNameBadge">NovaRetail Legal</span>
+    </div>
+
+    <nav class="main-nav" role="tablist">
+      <button class="nav-tab is-active" data-view="contracts" type="button">Contracts</button>
+      <button class="nav-tab" data-view="review" type="button">Review</button>
+      <button class="nav-tab" data-view="compare" type="button">Compare &amp; Alerts</button>
+    </nav>
+
+    <div class="top-actions">
+      <button id="openPlaybookBtn" class="btn-ghost" type="button">Playbook</button>
+      <a href="/api/export.ics" class="btn-ghost" download="contractlens-deadlines.ics">Export .ics</a>
+      <a href="/login" class="btn-ghost" id="accountLink">Account</a>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- VIEW 1: CONTRACTS -->
+    <section class="view is-active" id="view-contracts">
+      <div class="container">
+        <div class="stats-row">
+          <div class="stat-item">
+            <span class="stat-label">Agreements</span>
+            <strong class="stat-val" id="kpiTotal">0</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Avg Health Score</span>
+            <strong class="stat-val" id="kpiHealth">—</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Renewals ≤30d</span>
+            <strong class="stat-val" id="kpiRenewals">0</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Open Obligations</span>
+            <strong class="stat-val" id="kpiObligations">0</strong>
+          </div>
+        </div>
+
+        <div class="alert-strip" id="urgentBanner">
+          <span id="urgentBannerText"></span>
+          <button class="btn-sm" id="bannerGoAlertsBtn" type="button">View Alerts</button>
+        </div>
+
+        <div class="upload-box" id="dropzone">
+          <input type="file" id="fileInput" accept=".pdf,.docx" hidden />
+          <div class="upload-title">Upload agreement (PDF or DOCX)</div>
+          <div class="upload-sub">Automatically extracts parties, fees, playbook risks, missing protections, and deadlines</div>
+        </div>
+
+        <div class="progress-bar-row" id="pipelineRow" style="display: none;">
+          <span class="mono" id="pipelineStatusText">Analyzing agreement...</span>
+        </div>
+
+        <div class="repo-toolbar">
+          <input class="field search-field" id="contractSearchInput" placeholder="Search contracts by title or filename..." />
+          <select class="field filter-field" id="contractStatusFilter">
+            <option value="ALL">All Statuses</option>
+            <option value="In Review">In Review</option>
+            <option value="Negotiating">Negotiating</option>
+            <option value="Active">Active</option>
+            <option value="Expiring Soon">Expiring Soon</option>
+            <option value="Archived">Archived</option>
+          </select>
+        </div>
+
+        <div class="contracts-list" id="contractsList"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: REVIEW (SPACIOUS 2-COLUMN SPLIT + DEDICATED 3D TOGGLE) -->
+    <section class="view" id="view-review">
+      <div id="reviewEmpty" class="container empty-state">
+        Select an agreement from <strong>Contracts</strong> to inspect clauses, risks, and obligations.
+      </div>
+
+      <div id="reviewGrid" class="review-grid" style="display: none;">
+        <!-- LEFT PANE: 3D VAULT OR PDF PROOF -->
+        <div class="pane-card left-pane">
+          <div class="pane-head">
+            <div class="segmented" role="group">
+              <button class="seg-btn" id="modePdfBtn" type="button">PDF Proof</button>
+              <button class="seg-btn is-active" id="mode3dBtn" type="button">3D Vault</button>
+            </div>
+
+            <div class="pdf-controls" id="pdfControlsBar" style="display: none;">
+              <div class="quick-pages" id="pdfQuickPages"></div>
+              <button class="btn-sm" id="pdfZoomOutBtn" type="button">-</button>
+              <button class="btn-sm" id="pdfZoomInBtn" type="button">+</button>
+              <button class="btn-sm" id="pdfPrevBtn" type="button">Prev</button>
+              <span class="mono" id="pdfPageLabel">1 / 1</span>
+              <button class="btn-sm" id="pdfNextBtn" type="button">Next</button>
+            </div>
+
+            <div class="vault-controls" id="vaultControlsBar" style="display: flex;">
+              <button class="btn-sm is-active" data-cam="vault" type="button">Vault</button>
+              <button class="btn-sm" data-cam="pages" type="button">Pages</button>
+              <button class="btn-sm" data-cam="radar" type="button">Radar</button>
+              <button class="btn-sm" id="btn-zoom-reset" type="button">Reset</button>
+            </div>
+          </div>
+
+          <div id="pdfStage" class="pdf-stage" style="display: none;">
+            <div id="pdfQuoteBanner" class="quote-banner" style="display: none;"></div>
+            <div class="pdf-scroll">
+              <canvas id="pdfCanvas"></canvas>
+            </div>
+          </div>
+
+          <div id="vaultStage" class="vault-stage" style="display: block;">
+            <div id="canvas-wrap" class="canvas-wrap"></div>
+            <div id="block-inspector" class="inspector-card is-hidden">
+              <div class="insp-top">
+                <span class="mono" id="insp-meta"></span>
+                <button class="insp-close" id="insp-close" type="button">&times;</button>
+              </div>
+              <div class="insp-title" id="insp-title"></div>
+              <div class="insp-desc" id="insp-desc"></div>
+              <div class="insp-actions" id="insp-actions"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT PANE: STRUCTURED INTELLIGENCE -->
+        <div class="pane-card right-pane">
+          <div class="contract-header">
+            <div>
+              <div class="mono" id="activeMetaLine"></div>
+              <h2 id="activeTitle"></h2>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <select class="status-select" id="activeStatusSelect" title="Contract lifecycle status">
+                <option value="In Review">In Review</option>
+                <option value="Negotiating">Negotiating</option>
+                <option value="Active">Active</option>
+                <option value="Expiring Soon">Expiring Soon</option>
+                <option value="Archived">Archived</option>
+              </select>
+              <div class="health-badge" id="activeHealthBadge">—</div>
+            </div>
+          </div>
+
+          <div class="subtabs">
+            <button class="subtab is-active" data-subtab="summary" type="button">Summary</button>
+            <button class="subtab" data-subtab="risks" type="button">Risks</button>
+            <button class="subtab" data-subtab="duties" type="button">Duties</button>
+            <button class="subtab" data-subtab="chat" type="button">Ask AI</button>
+          </div>
+
+          <div class="right-body">
+            <div class="subpanel is-active" id="sub-summary"></div>
+            <div class="subpanel" id="sub-risks"></div>
+            <div class="subpanel" id="sub-duties"></div>
+            <div class="subpanel" id="sub-chat">
+              <div class="chat-scope">
+                <label><input type="radio" name="chatScope" value="active" checked /> This agreement</label>
+                <label><input type="radio" name="chatScope" value="portfolio" /> All agreements</label>
+              </div>
+              <div class="quick-prompts">
+                <button class="prompt-chip" type="button" data-q="What is our liability cap and indemnity exposure?">Liability cap?</button>
+                <button class="prompt-chip" type="button" data-q="When does this auto-renew and what is the notice deadline?">Auto-renewal?</button>
+                <button class="prompt-chip" type="button" data-q="What obligations do we owe?">Our duties?</button>
+                <button class="prompt-chip" type="button" data-q="Which contracts in my portfolio renew in the next 30 days?">Upcoming renewals</button>
+              </div>
+              <div class="chat-messages" id="chatMessages">
+                <div class="chat-msg ai">
+                  Ask any question about this agreement or your workspace. Every clause answer links directly to its source page.
+                </div>
+              </div>
+              <div class="chat-input-row">
+                <input class="field" id="chatInput" placeholder="Ask a question..." />
+                <button class="btn-primary" id="chatSendBtn" type="button">Ask</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: COMPARE & ALERTS -->
+    <section class="view" id="view-compare">
+      <div class="container compare-grid">
+        <div class="pane-card panel-pad">
+          <div class="section-title" style="margin-top: 0;">Compare Versions</div>
+          <div class="compare-form">
+            <select class="field" id="compareSelectA"></select>
+            <select class="field" id="compareSelectB"></select>
+            <button class="btn-primary" id="runCompareBtn" type="button">Compare</button>
+          </div>
+          <div id="compareResult" style="margin-top: 14px;"></div>
+        </div>
+
+        <div class="pane-card panel-pad">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom: 12px;">
+            <div class="section-title" style="margin: 0;">Obligations &amp; Reminders</div>
+            <button class="btn-sm" id="runReminderBtn" type="button">Check Deadlines</button>
+          </div>
+          <select class="field" id="obFilterSelect" style="margin-bottom: 12px;">
+            <option value="all">All Obligations</option>
+            <option value="Us">Our Duties</option>
+            <option value="Counterparty">Vendor / Counterparty Duties</option>
+            <option value="pending">Pending Only</option>
+            <option value="completed">Completed Only</option>
+          </select>
+          <div id="allObligationsList" class="stack-list"></div>
+          <div class="section-title">Scheduled Reminders (≤30d)</div>
+          <div id="allRemindersList" class="stack-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- COMPANY PLAYBOOK MODAL -->
+  <div class="modal-backdrop" id="playbookModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Company Legal Playbook</h3>
+        <button class="btn-sm" id="closePlaybookBtn" type="button">Close</button>
+      </div>
+      <p class="modal-note">
+        Set your organization’s standard risk thresholds. Every newly uploaded contract is audited against these rules.
+      </p>
+      <label class="field-label">
+        Max Auto-Renewal Notice Window (Days)
+        <input class="field" id="pbNoticeDays" type="number" min="7" max="180" value="30" />
+      </label>
+      <label class="field-label">
+        Max Annual Renewal Fee Increase (%)
+        <input class="field" id="pbUpliftPct" type="number" min="0" max="50" value="5" />
+      </label>
+      <label class="check-row"><input id="pbReqCap" type="checkbox" checked /> Require Mutual Liability Cap</label>
+      <label class="check-row"><input id="pbReqDpa" type="checkbox" checked /> Require Data Processing / Security SLA</label>
+      <label class="check-row"><input id="pbReqTerm" type="checkbox" checked /> Flag Restricted Termination for Convenience</label>
+      <div style="display:flex; justify-content:flex-end;">
+        <button class="btn-primary" id="savePlaybookBtn" type="button">Save Playbook</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- REDLINE EMAIL MODAL -->
+  <div class="modal-backdrop" id="emailModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Vendor Redline Email</h3>
+        <button class="btn-sm" id="closeEmailBtn" type="button">Close</button>
+      </div>
+      <input class="field" id="emailSubject" readonly />
+      <textarea class="field" id="emailBody" rows="9" style="resize: vertical;"></textarea>
+      <div style="display:flex; justify-content:flex-end;">
+        <button class="btn-primary" id="copyEmailBtn" type="button">Copy Email</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast is-hidden" id="toast"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

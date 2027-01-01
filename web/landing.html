@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B0D11" />
+  <title>ContractLens — Executive Contract Intelligence &amp; Obligation Tracking</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/landing.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="landing-3d-bg" class="landing-3d-bg" aria-hidden="true"></div>
+
+  <header class="site-nav">
+    <div class="nav-inner">
+      <a href="/" class="wordmark">
+        <span class="lens-mark"></span>
+        <span>ContractLens</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#product">Capabilities</a>
+        <a href="#security">Playbooks</a>
+        <a href="/login">Sign In</a>
+        <a href="/studio" class="btn-nav">Open Workspace</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page-layer">
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="kicker">CONTRACT LIFECYCLE &amp; RISK INTELLIGENCE</div>
+        <h1 class="hero-title">Contract intelligence that catches risk <em>before</em> it renews.</h1>
+        <p class="hero-lead">
+          Convert complex vendor agreements, SaaS subscriptions, and NDAs into structured obligations,
+          company playbook audits, semantic redlines, and page-cited answers.
+        </p>
+        <div class="hero-actions">
+          <a href="/studio" class="btn-primary">Open Workspace &rarr;</a>
+          <a href="/login" class="btn-secondary">Sign In</a>
+        </div>
+        <div class="metrics-strip">
+          <div>
+            <strong>68%</strong>
+            <span>Faster contract review</span>
+          </div>
+          <div>
+            <strong>100%</strong>
+            <span>Page-cited answers</span>
+          </div>
+          <div>
+            <strong>0</strong>
+            <span>Missed auto-renewals</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="preview-card">
+        <div class="preview-top">
+          <div>
+            <div class="mono-label">CONTRACT AUDIT</div>
+            <div class="preview-title">CloudPulse SaaS Agreement</div>
+          </div>
+          <span class="health-tag" id="previewHealthNum">45 / 100</span>
+        </div>
+
+        <div class="preview-tabs">
+          <button class="ptab is-active" data-mode="audit" type="button">Risk Audit</button>
+          <button class="ptab" data-mode="compare" type="button">Redline Diff</button>
+          <button class="ptab" data-mode="chat" type="button">Cited Q&amp;A</button>
+        </div>
+
+        <div id="preview-status" class="preview-status"></div>
+        <div id="preview-body" class="preview-list"></div>
+      </div>
+    </section>
+
+    <section id="product" class="section">
+      <div class="section-head">
+        <div class="kicker">CAPABILITIES</div>
+        <h2>Precision legal review from intake through renewal.</h2>
+      </div>
+      <div class="grid-4">
+        <article class="surface-box">
+          <span class="step-num">01</span>
+          <h3>Playbook Risk &amp; Gap Audit</h3>
+          <p>Flags uncapped liability and auto-renewal traps, and identifies standard protections missing from drafts.</p>
+        </article>
+        <article class="surface-box">
+          <span class="step-num">02</span>
+          <h3>Verifiable Page Proof</h3>
+          <p>Every extracted fee, obligation, and answer links directly to its exact page in the document viewer.</p>
+        </article>
+        <article class="surface-box">
+          <span class="step-num">03</span>
+          <h3>Semantic Version Compare</h3>
+          <p>Aligns clauses across revised drafts by meaning—surfacing material financial or arbitration changes fast.</p>
+        </article>
+        <article class="surface-box">
+          <span class="step-num">04</span>
+          <h3>Obligations &amp; Calendar Sync</h3>
+          <p>Separates internal duties from vendor deliverables, computes notice cutoffs, and exports <code>.ics</code> alerts.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="security" class="section">
+      <div class="section-head">
+        <div class="kicker">GOVERNANCE &amp; TRUST</div>
+        <h2>Enforce your organization’s legal standards on every agreement.</h2>
+      </div>
+      <div class="grid-4">
+        <div class="surface-box">
+          <span class="step-num">PLAYBOOKS</span>
+          <h3>Custom Policy Rules</h3>
+          <p>Configure notice-period ceilings, liability cap mandates, and security SLA thresholds across your workspace.</p>
+        </div>
+        <div class="surface-box">
+          <span class="step-num">GROUNDING</span>
+          <h3>Zero Uncited Claims</h3>
+          <p>Every answer and risk flag pairs with verbatim contract quotes and exact page references for auditability.</p>
+        </div>
+        <div class="surface-box">
+          <span class="step-num">NEGOTIATION</span>
+          <h3>Instant Redline Drafts</h3>
+          <p>Generate measured, counterparty-ready revision language and negotiation emails from any flagged risk.</p>
+        </div>
+        <div class="surface-box">
+          <span class="step-num">LIFECYCLE</span>
+          <h3>Status &amp; Renewal Tracking</h3>
+          <p>Move agreements cleanly through In Review, Negotiating, Active, and Expiring Soon stages.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="cta-box">
+        <div>
+          <div class="kicker" style="margin-bottom: 6px;">EXECUTIVE WORKSPACE</div>
+          <h2>Bring clarity to every agreement.</h2>
+          <p>Review risks, track contractual duties, and verify every clause with page-level proof.</p>
+        </div>
+        <div style="display:flex; gap:12px; flex-wrap:wrap;">
+          <a href="/login" class="btn-secondary">Sign In</a>
+          <a href="/studio" class="btn-primary">Open Workspace &rarr;</a>
+        </div>
+      </div>
+    </section>
+
+    <footer class="site-footer">
+      <span>ContractLens &copy; 2027</span>
+      <span>Legal, Finance &amp; Procurement Intelligence</span>
+    </footer>
+  </main>
+
+  <script type="module" src="/landing3d.js"></script>
+</body>
+</html>

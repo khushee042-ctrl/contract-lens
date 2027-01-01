@@ -1,0 +1,10 @@
+{
+  "name": "contract-lens-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "pdfjs-dist": "^4.10.38",
+    "three": "^0.172.0"
+  }
+}
