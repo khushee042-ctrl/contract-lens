@@ -776,7 +776,10 @@ def _sb_record_error(exc: Exception) -> None:
         except Exception:
             pass
     text = f"{code} {message} {hint}".lower()
-    if key and _sb_key_kind(key).endswith("wrong-key"):
+    cfg_url = cfg[0] if cfg else ""
+    if not cfg_url.startswith(("https://", "http://")):
+        category = "invalid_supabase_url_must_be_https_project_url"
+    elif key and _sb_key_kind(key).endswith("wrong-key"):
         category = "wrong_key_type_use_secret_or_service_role"
     elif status in (401, 403) or "42501" in text or "row-level security" in text or "permission denied" in text:
         category = "auth_or_rls"
