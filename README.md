@@ -115,6 +115,15 @@ contract-lens/
 5. Load **v2**, run **Version Compare** — catch the new Mandatory Arbitration clause.
    Ask the copilot a question and follow its page citations.
 
+## 👥 Makers
+
+ContractLens is built by two equal main makers, with equal credit and equal ownership:
+
+- [@khushee042-ctrl](https://github.com/khushee042-ctrl)
+- [@nishikasingh158-cell](https://github.com/nishikasingh158-cell)
+
+Made by @khushee042-ctrl & @nishikasingh158-cell.
+
 ---
 
 <div align="center">
