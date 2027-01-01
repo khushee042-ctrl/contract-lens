@@ -1,9 +1,14 @@
-"""SQLite persistence and hybrid vector + keyword retrieval for ContractLens."""
+"""SQLite + Supabase (PostgREST) persistence and hybrid vector + keyword retrieval for ContractLens."""
 
 from __future__ import annotations
 
 import json
 import math
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import re
 import sqlite3
 from contextlib import contextmanager
@@ -35,6 +40,11 @@ def get_connection(db_path: Path | str | None = None) -> Iterator[sqlite3.Connec
 
 def init_db(db_path: Path | str | None = None) -> None:
     """Create all ContractLens relational and vector tables if missing."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_init_db()
+        except Exception:
+            _sb_mark_failed()
     with get_connection(db_path) as conn:
         conn.executescript(
             """
@@ -130,6 +140,11 @@ def save_contract_bundle(
     db_path: Path | str | None = None,
 ) -> None:
     """Persist a fully analyzed contract and all extracted artifacts atomically."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_save_contract_bundle(contract, chunks, risks, obligations, reminders)
+        except Exception:
+            _sb_mark_failed()
     init_db(db_path)
     with get_connection(db_path) as conn:
         conn.execute(
@@ -252,6 +267,11 @@ def save_contract_bundle(
 
 def list_contracts(db_path: Path | str | None = None) -> list[dict[str, Any]]:
     """Return all contracts ordered newest first with summary counts."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_list_contracts()
+        except Exception:
+            _sb_mark_failed()
     init_db(db_path)
     with get_connection(db_path) as conn:
         rows = conn.execute("SELECT * FROM contracts ORDER BY created_at DESC").fetchall()
@@ -274,6 +294,11 @@ def list_contracts(db_path: Path | str | None = None) -> list[dict[str, Any]]:
 
 def get_contract_detail(contract_id: str, db_path: Path | str | None = None) -> dict[str, Any] | None:
     """Load a contract along with its risks, obligations, reminders, and chunk count."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_get_contract_detail(contract_id)
+        except Exception:
+            _sb_mark_failed()
     init_db(db_path)
     with get_connection(db_path) as conn:
         row = conn.execute("SELECT * FROM contracts WHERE id = ?", (contract_id,)).fetchone()
@@ -313,6 +338,11 @@ def update_obligation_status(
     obligation_id: str, status: str, db_path: Path | str | None = None
 ) -> dict[str, Any] | None:
     """Update an obligation status and return the updated row."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_update_obligation_status(obligation_id, status)
+        except Exception:
+            _sb_mark_failed()
     init_db(db_path)
     with get_connection(db_path) as conn:
         conn.execute("UPDATE obligations SET status = ? WHERE id = ?", (status, obligation_id))
@@ -324,6 +354,11 @@ def update_contract_status(
     contract_id: str, status: str, db_path: Path | str | None = None
 ) -> dict[str, Any] | None:
     """Update contract lifecycle stage (In Review, Negotiating, Active, Expiring Soon, Archived)."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_update_contract_status(contract_id, status)
+        except Exception:
+            _sb_mark_failed()
     init_db(db_path)
     with get_connection(db_path) as conn:
         conn.execute("UPDATE contracts SET status = ? WHERE id = ?", (status, contract_id))
@@ -333,6 +368,11 @@ def update_contract_status(
 
 def get_playbook(db_path: Path | str | None = None) -> dict[str, Any]:
     """Load company legal playbook thresholds."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_get_playbook()
+        except Exception:
+            _sb_mark_failed()
     init_db(db_path)
     with get_connection(db_path) as conn:
         row = conn.execute("SELECT * FROM playbook WHERE id = 1").fetchone()
@@ -347,6 +387,11 @@ def get_playbook(db_path: Path | str | None = None) -> dict[str, Any]:
 
 def save_playbook(policy: dict[str, Any], db_path: Path | str | None = None) -> dict[str, Any]:
     """Persist updated company legal playbook thresholds."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_save_playbook(policy)
+        except Exception:
+            _sb_mark_failed()
     init_db(db_path)
     with get_connection(db_path) as conn:
         conn.execute(
@@ -372,6 +417,11 @@ def save_playbook(policy: dict[str, Any], db_path: Path | str | None = None) -> 
 
 def get_risk_by_id(risk_id: str, db_path: Path | str | None = None) -> dict[str, Any] | None:
     """Fetch a single risk item with parent contract metadata."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_get_risk_by_id(risk_id)
+        except Exception:
+            _sb_mark_failed()
     init_db(db_path)
     with get_connection(db_path) as conn:
         row = conn.execute("SELECT * FROM risks WHERE id = ?", (risk_id,)).fetchone()
@@ -391,6 +441,11 @@ def get_contract_chunks_with_embeddings(
     contract_id: str, db_path: Path | str | None = None
 ) -> list[dict[str, Any]]:
     """Return chunks with parsed embeddings for semantic clause alignment."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_get_contract_chunks_with_embeddings(contract_id)
+        except Exception:
+            _sb_mark_failed()
     init_db(db_path)
     with get_connection(db_path) as conn:
         rows = conn.execute(
@@ -418,6 +473,11 @@ def hybrid_search_chunks(
     db_path: Path | str | None = None,
 ) -> list[dict[str, Any]]:
     """Retrieve top candidate chunks using cosine vector similarity + keyword overlap."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_hybrid_search_chunks(query, query_embedding, contract_id, top_k)
+        except Exception:
+            _sb_mark_failed()
     init_db(db_path)
     query_terms = _tokenize(query)
     with get_connection(db_path) as conn:
@@ -466,6 +526,11 @@ def hybrid_search_chunks(
 
 def list_due_reminders(up_to_date: str | None = None, db_path: Path | str | None = None) -> list[dict[str, Any]]:
     """Return reminders scheduled on or before up_to_date (defaults to 30 days ahead)."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_list_due_reminders(up_to_date)
+        except Exception:
+            _sb_mark_failed()
     init_db(db_path)
     cutoff = up_to_date or date.fromordinal(date.today().toordinal() + 30).isoformat()
     with get_connection(db_path) as conn:
@@ -483,6 +548,11 @@ def list_due_reminders(up_to_date: str | None = None, db_path: Path | str | None
 
 def mark_reminders_sent(reminder_ids: list[str], db_path: Path | str | None = None) -> None:
     """Mark triggered reminders as sent."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_mark_reminders_sent(reminder_ids)
+        except Exception:
+            _sb_mark_failed()
     if not reminder_ids:
         return
     init_db(db_path)
@@ -492,6 +562,11 @@ def mark_reminders_sent(reminder_ids: list[str], db_path: Path | str | None = No
 
 def get_portfolio_snapshot(db_path: Path | str | None = None) -> dict[str, Any]:
     """Compute live portfolio metrics and structured rows for SQL-routed chat queries."""
+    if _use_supabase(db_path):
+        try:
+            return _sb_get_portfolio_snapshot()
+        except Exception:
+            _sb_mark_failed()
     contracts = list_contracts(db_path)
     today = date.today()
     renewals_30d = []
@@ -553,29 +628,33 @@ def get_portfolio_snapshot(db_path: Path | str | None = None) -> dict[str, Any]:
     }
 
 
-def _hydrate_contract_row(row: sqlite3.Row) -> dict[str, Any]:
+def _json_field(row: Any, json_key: str, plain_key: str, default: Any) -> Any:
+    keys = row.keys()
+    if plain_key in keys and row[plain_key] is not None:
+        return row[plain_key]
+    if json_key in keys and row[json_key]:
+        return json.loads(row[json_key])
+    return default
+
+
+def _hydrate_contract_row(row: Any) -> dict[str, Any]:
     return {
-        "id": row["id"],
-        "title": row["title"],
-        "filename": row["filename"],
-        "file_path": row["file_path"],
-        "contract_type": row["contract_type"],
-        "parties": json.loads(row["parties_json"]),
-        "effective_date": row["effective_date"],
-        "expiration_date": row["expiration_date"],
+        "id": row["id"], "title": row["title"], "filename": row["filename"],
+        "file_path": row["file_path"], "contract_type": row["contract_type"],
+        "parties": _json_field(row, "parties_json", "parties", []),
+        "effective_date": row["effective_date"], "expiration_date": row["expiration_date"],
         "auto_renewal": bool(row["auto_renewal"]),
         "renewal_notice_days": row["renewal_notice_days"],
         "notice_deadline_date": row["notice_deadline_date"],
-        "payment_terms": json.loads(row["payment_terms_json"]),
-        "health_score": row["health_score"],
-        "executive_summary": row["executive_summary"],
+        "payment_terms": _json_field(row, "payment_terms_json", "payment_terms", []),
+        "health_score": row["health_score"], "executive_summary": row["executive_summary"],
         "status": row["status"] if "status" in row.keys() else "In Review",
-        "model_trace": json.loads(row["model_trace_json"] or "{}"),
+        "model_trace": _json_field(row, "model_trace_json", "model_trace", {}),
         "created_at": row["created_at"],
     }
 
 
-def _hydrate_risk_row(row: sqlite3.Row) -> dict[str, Any]:
+def _hydrate_risk_row(row: Any) -> dict[str, Any]:
     return {
         "id": row["id"],
         "contract_id": row["contract_id"],
@@ -592,7 +671,7 @@ def _hydrate_risk_row(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _hydrate_reminder_row(row: sqlite3.Row, include_title: bool = False) -> dict[str, Any]:
+def _hydrate_reminder_row(row: Any, include_title: bool = False) -> dict[str, Any]:
     item = {
         "id": row["id"],
         "contract_id": row["contract_id"],
@@ -630,3 +709,237 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
     if norm_a == 0.0 or norm_b == 0.0:
         return 0.0
     return dot / (norm_a * norm_b)
+
+
+# ---------------- Supabase (PostgREST) backend ----------------
+# Active only when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set and no
+# explicit db_path is passed (tests/local always use SQLite). Any failure
+# falls back to SQLite for that call, with a short cooldown so a down
+# Supabase does not slow every request. No user/auth scoping exists in
+# ContractLens today (single shared workspace) and none is added here.
+_SB_FAILED_UNTIL = 0.0
+
+def _sb_config() -> tuple[str, str] | None:
+    url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    return (url, key) if url and key else None
+
+def _use_supabase(db_path: Path | str | None = None) -> bool:
+    return db_path is None and _sb_config() is not None and time.time() >= _SB_FAILED_UNTIL
+
+def _sb_mark_failed() -> None:
+    global _SB_FAILED_UNTIL
+    _SB_FAILED_UNTIL = time.time() + 60
+
+def database_status() -> dict[str, Any]:
+    """Safe status for /api/health: backend name only, never keys/URL host secrets."""
+    if _sb_config() is None:
+        return {"database": "sqlite", "supabase_configured": False}
+    if time.time() < _SB_FAILED_UNTIL:
+        return {"database": "sqlite-fallback", "supabase_configured": True}
+    try:
+        _sb_request("GET", "cl_playbook", {"select": "id", "limit": "1"})
+        return {"database": "supabase", "supabase_configured": True}
+    except Exception:
+        _sb_mark_failed()
+        return {"database": "sqlite-fallback", "supabase_configured": True}
+
+def _sb_request(method: str, table: str, query: dict[str, str] | None = None, body: Any = None) -> Any:
+    cfg = _sb_config()
+    if cfg is None:
+        raise RuntimeError("Supabase not configured")
+    url, key = cfg
+    qs = ("?" + urllib.parse.urlencode(query)) if query else ""
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(f"{url}/rest/v1/{table}{qs}", data=data, method=method)
+    req.add_header("apikey", key)
+    req.add_header("Authorization", f"Bearer {key}")
+    req.add_header("Content-Type", "application/json")
+    if method == "POST":
+        req.add_header("Prefer", "resolution=merge-duplicates,return=representation")
+    elif method in ("PATCH", "DELETE"):
+        req.add_header("Prefer", "return=representation")
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        raw = resp.read().decode()
+        return json.loads(raw) if raw else []
+
+def _sb_select(table: str, query: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    q = {"select": "*"}
+    q.update(query or {})
+    rows = _sb_request("GET", table, q)
+    return rows if isinstance(rows, list) else []
+
+def _sb_upsert(table: str, rows: list[dict[str, Any]]) -> None:
+    if rows:
+        _sb_request("POST", table, body=rows)
+
+def _sb_patch(table: str, row_id: Any, patch: dict[str, Any]) -> dict[str, Any] | None:
+    rows = _sb_request("PATCH", table, {"id": f"eq.{row_id}"}, patch)
+    return rows[0] if isinstance(rows, list) and rows else None
+
+def _sb_init_db() -> None:
+    rows = _sb_select("cl_playbook", {"id": "eq.1"})
+    if not rows:
+        _sb_upsert("cl_playbook", [{"id": 1}])
+
+def _contract_sb_row(c: dict[str, Any]) -> dict[str, Any]:
+    return {"id": c["id"], "title": c["title"], "filename": c["filename"], "file_path": c["file_path"],
+        "contract_type": c["contract_type"], "parties": c.get("parties", []),
+        "effective_date": c.get("effective_date"), "expiration_date": c.get("expiration_date"),
+        "auto_renewal": bool(c.get("auto_renewal")), "renewal_notice_days": c.get("renewal_notice_days"),
+        "notice_deadline_date": c.get("notice_deadline_date"), "payment_terms": c.get("payment_terms", []),
+        "health_score": int(c.get("health_score", 70)), "executive_summary": c.get("executive_summary", ""),
+        "status": c.get("status", "In Review"), "model_trace": c.get("model_trace", {}),
+        "created_at": c.get("created_at", "")}
+
+def _sb_save_contract_bundle(contract, chunks, risks, obligations, reminders) -> None:
+    _sb_upsert("cl_contracts", [_contract_sb_row(contract)])
+    _sb_upsert("cl_chunks", [{"id": c["id"], "contract_id": contract["id"], "page_number": int(c["page_number"]),
+        "section_title": c.get("section_title", "General"), "content": c["content"],
+        "embedding": c.get("embedding", [])} for c in chunks])
+    _sb_upsert("cl_risks", [{"id": r["id"], "contract_id": contract["id"], "kind": r["kind"],
+        "pillar": r.get("pillar", "General"), "severity": r["severity"], "title": r["title"],
+        "explanation": r["explanation"], "suggested_redline": r.get("suggested_redline", ""),
+        "source_page": r.get("source_page"), "source_quote": r.get("source_quote"),
+        "consensus_verified": bool(r.get("consensus_verified")),
+        "consensus_note": r.get("consensus_note", "")} for r in risks])
+    _sb_upsert("cl_obligations", [{"id": o["id"], "contract_id": contract["id"], "owner": o["owner"],
+        "action_title": o["action_title"], "due_date": o.get("due_date"), "due_rule": o.get("due_rule", ""),
+        "recurrence": o.get("recurrence", "once"), "status": o.get("status", "pending"),
+        "source_page": o.get("source_page"), "source_quote": o.get("source_quote")} for o in obligations])
+    _sb_upsert("cl_reminders", [{"id": r["id"], "contract_id": contract["id"],
+        "obligation_id": r.get("obligation_id"), "trigger_date": r["trigger_date"], "message": r["message"],
+        "channel": r.get("channel", "in_app"), "sent": bool(r.get("sent"))} for r in reminders])
+
+def _sb_list_contracts() -> list[dict[str, Any]]:
+    contracts = [_hydrate_contract_row(r) for r in _sb_select("cl_contracts", {"order": "created_at.desc"})]
+    risks = _sb_select("cl_risks", {"select": "contract_id,severity"})
+    obs = _sb_select("cl_obligations", {"select": "contract_id,status"})
+    for item in contracts:
+        cid = item["id"]
+        item["risk_count"] = sum(1 for r in risks if r["contract_id"] == cid)
+        item["high_risk_count"] = sum(1 for r in risks if r["contract_id"] == cid and r["severity"] == "high")
+        item["open_obligations"] = sum(1 for o in obs if o["contract_id"] == cid and o["status"] != "completed")
+    return contracts
+
+def _sb_get_contract_detail(contract_id: str) -> dict[str, Any] | None:
+    rows = _sb_select("cl_contracts", {"id": f"eq.{contract_id}"})
+    if not rows:
+        return None
+    contract = _hydrate_contract_row(rows[0])
+    contract["risks"] = [_hydrate_risk_row(r) for r in _sb_select("cl_risks", {"contract_id": f"eq.{contract_id}"})]
+    contract["obligations"] = _sb_select("cl_obligations", {"contract_id": f"eq.{contract_id}"})
+    contract["reminders"] = [_hydrate_reminder_row(r) for r in _sb_select(
+        "cl_reminders", {"contract_id": f"eq.{contract_id}", "order": "trigger_date.asc"})]
+    contract["chunks"] = [{"id": c["id"], "page_number": c["page_number"],
+        "section_title": c["section_title"], "content": c["content"]} for c in _sb_select(
+        "cl_chunks", {"contract_id": f"eq.{contract_id}", "order": "page_number.asc",
+                      "select": "id,page_number,section_title,content"})]
+    return contract
+
+def _sb_update_obligation_status(obligation_id: str, status: str):
+    return _sb_patch("cl_obligations", obligation_id, {"status": status})
+
+def _sb_update_contract_status(contract_id: str, status: str):
+    row = _sb_patch("cl_contracts", contract_id, {"status": status})
+    return _hydrate_contract_row(row) if row else None
+
+def _sb_get_playbook() -> dict[str, Any]:
+    _sb_init_db()
+    row = _sb_select("cl_playbook", {"id": "eq.1"})[0]
+    return {"max_notice_days": row["max_notice_days"], "require_liability_cap": bool(row["require_liability_cap"]),
+        "require_dpa": bool(row["require_dpa"]),
+        "require_termination_convenience": bool(row["require_termination_convenience"]),
+        "max_renewal_uplift_pct": row["max_renewal_uplift_pct"]}
+
+def _sb_save_playbook(policy: dict[str, Any]) -> dict[str, Any]:
+    _sb_upsert("cl_playbook", [{"id": 1, "max_notice_days": int(policy.get("max_notice_days", 30)),
+        "require_liability_cap": bool(policy.get("require_liability_cap", True)),
+        "require_dpa": bool(policy.get("require_dpa", True)),
+        "require_termination_convenience": bool(policy.get("require_termination_convenience", True)),
+        "max_renewal_uplift_pct": int(policy.get("max_renewal_uplift_pct", 5))}])
+    return _sb_get_playbook()
+
+def _sb_get_risk_by_id(risk_id: str):
+    rows = _sb_select("cl_risks", {"id": f"eq.{risk_id}"})
+    if not rows:
+        return None
+    risk = _hydrate_risk_row(rows[0])
+    c = _sb_select("cl_contracts", {"id": f"eq.{risk['contract_id']}", "select": "id,title,parties"})
+    if c:
+        risk["contract_title"] = c[0]["title"]; risk["parties"] = c[0]["parties"]
+    return risk
+
+def _sb_get_contract_chunks_with_embeddings(contract_id: str):
+    return [{"id": r["id"], "contract_id": r["contract_id"], "page_number": r["page_number"],
+        "section_title": r["section_title"], "content": r["content"],
+        "embedding": r.get("embedding") or []} for r in _sb_select(
+        "cl_chunks", {"contract_id": f"eq.{contract_id}", "order": "page_number.asc"})]
+
+def _sb_hybrid_search_chunks(query, query_embedding, contract_id, top_k):
+    titles = {c["id"]: c["title"] for c in _sb_select("cl_contracts", {"select": "id,title"})}
+    q = {"contract_id": f"eq.{contract_id}"} if contract_id else {}
+    rows = _sb_select("cl_chunks", q)
+    terms = _tokenize(query); scored = []
+    for row in rows:
+        vec = _cosine_similarity(query_embedding, row.get("embedding") or []) if query_embedding else 0.0
+        kw = _keyword_overlap_score(terms, row["content"])
+        combined = (0.72 * vec + 0.28 * kw) if query_embedding else kw
+        scored.append({"id": row["id"], "contract_id": row["contract_id"],
+            "contract_title": titles.get(row["contract_id"], ""), "page_number": row["page_number"],
+            "section_title": row["section_title"], "content": row["content"], "score": round(combined, 4)})
+    scored.sort(key=lambda i: i["score"], reverse=True)
+    return scored[:top_k]
+
+def _sb_list_due_reminders(up_to_date):
+    cutoff = up_to_date or date.fromordinal(date.today().toordinal() + 30).isoformat()
+    titles = {c["id"]: c["title"] for c in _sb_select("cl_contracts", {"select": "id,title"})}
+    rows = _sb_select("cl_reminders", {"trigger_date": f"lte.{cutoff}", "order": "trigger_date.asc"})
+    out = []
+    for r in rows:
+        item = _hydrate_reminder_row(r); item["contract_title"] = titles.get(r["contract_id"], ""); out.append(item)
+    return out
+
+def _sb_mark_reminders_sent(reminder_ids) -> None:
+    for rid in reminder_ids or []:
+        _sb_patch("cl_reminders", rid, {"sent": True})
+
+def _sb_get_portfolio_snapshot() -> dict[str, Any]:
+    contracts = _sb_list_contracts(); today = date.today(); renewals = []
+    for c in contracts:
+        target = c.get("notice_deadline_date") or c.get("expiration_date")
+        if target:
+            try:
+                delta = (date.fromisoformat(target) - today).days
+                if 0 <= delta <= 30:
+                    renewals.append({"id": c["id"], "title": c["title"], "deadline": target, "days_left": delta})
+            except ValueError:
+                pass
+    titles = {c["id"]: c["title"] for c in contracts}
+    all_ob = sorted(_sb_select("cl_obligations"), key=lambda o: o.get("due_date") or "9999-12-31")
+    for o in all_ob: o["contract_title"] = titles.get(o["contract_id"], "")
+    open_ob = [o for o in all_ob if o["status"] != "completed"]
+    risks = [{"severity": r["severity"], "kind": r["kind"], "pillar": r["pillar"], "title": r["title"],
+        "source_page": r.get("source_page"), "contract_title": titles.get(r["contract_id"], "")}
+        for r in _sb_select("cl_risks")]
+    return {"total_contracts": len(contracts),
+        "avg_health_score": round(sum(c["health_score"] for c in contracts) / len(contracts)) if contracts else 100,
+        "renewals_next_30_days": renewals, "open_obligations_count": len(open_ob),
+        "open_obligations": open_ob, "all_obligations": all_ob,
+        "contracts_summary": [{"id": c["id"], "title": c["title"], "type": c["contract_type"],
+            "health_score": c["health_score"], "effective_date": c["effective_date"],
+            "expiration_date": c["expiration_date"], "auto_renewal": c["auto_renewal"],
+            "notice_deadline_date": c["notice_deadline_date"], "payment_terms": c["payment_terms"]}
+            for c in contracts], "risks_summary": risks}
+
+def delete_contract(contract_id: str, db_path: Path | str | None = None) -> bool:
+    if _use_supabase(db_path):
+        try:
+            rows = _sb_request("DELETE", "cl_contracts", {"id": f"eq.{contract_id}"})
+            return bool(rows)
+        except Exception:
+            _sb_mark_failed()
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        cur = conn.execute("DELETE FROM contracts WHERE id = ?", (contract_id,))
+        return cur.rowcount > 0

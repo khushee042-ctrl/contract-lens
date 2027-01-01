@@ -145,7 +145,7 @@ class ContractLensHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/api/health":
-            self._send_json(HTTPStatus.OK, {"status": "ok", "workspace": "NovaRetail Legal"})
+            self._send_json(HTTPStatus.OK, {"status": "ok", "workspace": "NovaRetail Legal", **storage.database_status()})
             return
 
         if path == "/api/playbook":
@@ -366,8 +366,7 @@ class ContractLensHandler(BaseHTTPRequestHandler):
         if not detail:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Contract not found"})
             return
-        with storage.get_connection() as conn:
-            conn.execute("DELETE FROM contracts WHERE id = ?", (cid,))
+        storage.delete_contract(cid)
         pdf_path = Path(detail["file_path"])
         if pdf_path.exists() and UPLOADS_DIR in pdf_path.parents:
             pdf_path.unlink(missing_ok=True)
