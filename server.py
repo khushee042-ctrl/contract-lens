@@ -208,6 +208,10 @@ class ContractLensHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, detail)
             return
 
+        if path.startswith("/api/"):
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})
+            return
+
         self._serve_static(path)
 
     def do_POST(self) -> None:
@@ -238,6 +242,13 @@ class ContractLensHandler(BaseHTTPRequestHandler):
                 target = next((p for p in samples if p.name == filename), None)
                 if not target:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Sample file not found."})
+                    return
+                existing = next(
+                    (c for c in storage.list_contracts() if c.get("filename") == target.name),
+                    None,
+                )
+                if existing:
+                    self._send_json(HTTPStatus.OK, storage.get_contract_detail(existing["id"]) or existing)
                     return
                 detail = process_contract_file(target, target.name)
                 self._send_json(HTTPStatus.CREATED, detail)

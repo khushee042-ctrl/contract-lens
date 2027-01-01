@@ -100,7 +100,15 @@ function makeGlassPageTexture(pageNum, sectionHint, isHighlighted) {
 }
 
 export function initContractVaultScene(container, callbacks = {}) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true });
+  } catch (err) {
+    // No WebGL (old phone / disabled GPU): keep the studio usable without 3D.
+    console.warn("3D vault unavailable, continuing without it.", err);
+    if (container) container.innerHTML = '<div style="padding:24px;color:#9ca3af;font-size:13px;">3D vault unavailable on this device. Use PDF Proof mode.</div>';
+    return { setContractsAndActive() {}, highlightPage() {}, setCameraPreset() {}, resize() {} };
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   container.appendChild(renderer.domElement);
 

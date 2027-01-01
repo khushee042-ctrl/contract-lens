@@ -254,7 +254,32 @@ function renderContractsView() {
 
   const list = document.getElementById("contractsList");
   if (!visible.length) {
-    list.innerHTML = `<div class="empty-state">No matching agreements. Upload a PDF or DOCX file above.</div>`;
+    list.innerHTML = state.contracts.length
+      ? `<div class="empty-state">No matching agreements. Try a different search or filter.</div>`
+      : `<div class="empty-state">No agreements yet. Upload a PDF or DOCX above, or <button class="btn-sm" id="loadSamplesBtn" type="button">Load sample contracts</button></div>`;
+    const loadBtn = document.getElementById("loadSamplesBtn");
+    if (loadBtn) {
+      loadBtn.addEventListener("click", async () => {
+        loadBtn.disabled = true;
+        loadBtn.textContent = "Loading samples...";
+        try {
+          const { samples } = await api("/api/samples");
+          for (const sample of samples || []) {
+            await api("/api/samples/load", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ filename: sample.filename }),
+            });
+          }
+          showToast("Sample contracts loaded.");
+          await refreshAll(true);
+        } catch (err) {
+          showToast(err.message);
+          loadBtn.disabled = false;
+          loadBtn.textContent = "Load sample contracts";
+        }
+      });
+    }
     return;
   }
 

@@ -118,8 +118,13 @@ function sampleKeyframe(progress) {
 }
 
 const container = document.getElementById("landing-3d-bg");
-if (container) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+let renderer = null;
+try {
+  if (container) renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+} catch (err) {
+  console.warn("Landing 3D unavailable, continuing without it.", err);
+}
+if (container && renderer) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   container.appendChild(renderer.domElement);
 
@@ -176,6 +181,7 @@ if (container) {
 
   let scanBoost = 0;
   document.querySelectorAll(".ptab").forEach((btn) => {
+    btn.dataset.bound = "1";
     btn.addEventListener("click", () => {
       document.querySelectorAll(".ptab").forEach((b) => b.classList.remove("is-active"));
       btn.classList.add("is-active");
@@ -220,3 +226,13 @@ if (container) {
   }
   animate();
 }
+
+document.querySelectorAll(".ptab").forEach((btn) => {
+  if (btn.dataset.bound) return;
+  btn.dataset.bound = "1";
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".ptab").forEach((b) => b.classList.remove("is-active"));
+    btn.classList.add("is-active");
+    renderPreviewMode(btn.dataset.mode);
+  });
+});
