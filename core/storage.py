@@ -790,8 +790,11 @@ def _sb_record_error(exc: Exception) -> None:
         if key:
             v = v.replace(key, "[redacted]")
         return v[:200]
+    reason = ""
+    if not isinstance(exc, urllib.error.HTTPError):
+        reason = clean(f"{type(exc).__name__}: {getattr(exc, 'reason', exc)}")
     _SB_LAST_ERROR = {"status": status, "code": clean(code), "category": category,
-                      "message": clean(message), "hint": clean(hint)}
+                      "message": clean(message), "hint": clean(hint), "reason": reason}
 
 def _use_supabase(db_path: Path | str | None = None) -> bool:
     return db_path is None and _sb_config() is not None and time.time() >= _SB_FAILED_UNTIL
